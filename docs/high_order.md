@@ -134,6 +134,8 @@ filter() 函数只能接收一个可迭代对象，因此，它的实现比 map(
 
 ```python
 def my_filter(func, iterable):
+    if func is None:
+        func = bool
     return (item for item in iterable if func(item))
 
 # 测试
@@ -171,7 +173,7 @@ for _ in range(10):  # 获取前 10 个素数
     print(next(gen))
 ```
 
-在上面程序里，itertools 库中的 count() 函数用于生成一个整数序列。我们在介绍生成器的时候，曾经实现过[一个类似的无限生成器](generator#惰性生成)：
+在上面程序里，itertools 库中的 count() 函数用于生成一个整数序列。要注意这个筛法的代价：每找到一个素数，就在链条上多套一层 filter。求前 10 个素数毫无问题，但求到第 1000 个素数时，链条已经套了 1000 层，每个候选数都要穿过这 1000 层过滤，速度会急剧下降，还可能撞上递归深度一类的问题。它适合用来理解 filter 的组合，不适合真的拿来生成大量素数；下面不使用 filter 的版本才是实用的。我们在介绍生成器的时候，曾经实现过[一个类似的无限生成器](generator#惰性生成)：
 
 ```python
 def count(n):
@@ -304,16 +306,18 @@ print(non_empty_lines)
 
 ### 代码实现与 Python 特性
 
-在 Python 中，标准库 `functools.reduce` 实现了左归并。Python 原生并没有内置右归并函数，因为 Python 对深度递归的支持有限。
+在 Python 中，标准库 `functools.reduce` 实现了左归并。Python 没有内置右归并函数——这更多是语言设计上的取舍：左归并可以用循环高效实现、也最常用，右归并需要时自己写递归或把序列翻转后用 reduce 即可（见下文）。
 
 #### 左归并
 
 左归并非常适合用循环 (Loop) 实现，效率高，无递归深度限制。
 
 ```python
-def fold_left(func, sequence, initial=None):
+_MISSING = object()   # 唯一哨兵对象，表示“没有提供初始值”
+
+def fold_left(func, sequence, initial=_MISSING):
     it = iter(sequence)
-    if initial is None:
+    if initial is _MISSING:
         value = next(it)
     else:
         value = initial
@@ -329,25 +333,27 @@ print(fold_left(lambda x, y: x - y, [1, 2, 3]))
 
 ```
 
+这里用了一个小技巧：判断“调用者有没有提供初始值”，不能用 initial=None 来表示，因为 None 本身可能就是调用者真正想用的初始值。正确做法是造一个独一无二的哨兵对象 _MISSING = object()，用 is 来比较——它不可能和任何真实数据相等。下面 fold_right 和 my_reduce 也用同一个哨兵。（Python 3.15 起标准库提供了正式的 sentinel() 来创建这类哨兵，原理相同。）
+
 #### 右归并
 
 右归并本质上是递归（Recursion）的结构。它必须先处理完列表的“剩余部分”（Tail），得到结果后，再和“当前头元素”（Head）进行计算。
 
 ```python
-def fold_right(func, sequence, initial=None):
+def fold_right(func, sequence, initial=_MISSING):
     if not sequence:
-        if initial is None:
+        if initial is _MISSING:
             raise ValueError("Empty sequence with no initial value")
         return initial
-        
-    if len(sequence) == 1 and initial is None:
+
+    if len(sequence) == 1 and initial is _MISSING:
         return sequence[0]
-        
+
     # 如果没有初始值，拿出第一个，处理剩余的
     head = sequence[0]
     tail = sequence[1:]
-    
-    if initial is None:
+
+    if initial is _MISSING:
         # 递归调用：先算出 tail 的归并结果
         return func(head, fold_right(func, tail))
     else:
@@ -428,15 +434,15 @@ print(combined_dict)  # 输出: {'a': 1, 'b': 2, 'c': 3, 'd': 4}
 reduce() 函数的结果通常是一个值，而不是迭代器。所以，也不需要利用生成器来实现它的功能。上文我们已经使用循环实现了归并功能，下面给出一个使用递归实现的示例：
 
 ```python
-def my_reduce(func, sequence, initial=None):
+def my_reduce(func, sequence, initial=_MISSING):
     # 如果初始值被设置，先考虑它
     if not sequence:
-        if initial is None:
+        if initial is _MISSING:
             raise TypeError("my_reduce() of empty sequence with no initial value")
         return initial
-    
+
     # 如果没有 initial，用第一个元素作为初始值
-    if initial is None:
+    if initial is _MISSING:
         return my_reduce(func, sequence[1:], sequence[0])
     
     # 左归并：先算 func(acc, x)，再递归
@@ -526,6 +532,36 @@ print(sorted(employees, key=lambda e: e['工资'], reverse=True))
 print(sorted(employees, key=lambda x: (-x['工资'], x['年龄'])))
 ```
 
+
+## operator 模块与 cmp_to_key
+
+写高阶函数时，经常需要一些“小函数”：取某个字段、做一次加法、取属性。标准库 operator 模块把这些都现成地提供了，不必每次写 lambda。比如按字典的某个键排序，用 operator.itemgetter 比 lambda 更简洁、也更快；按对象的属性排序用 attrgetter；reduce 做连乘可以用 operator.mul：
+
+```python
+from operator import itemgetter, attrgetter, mul
+from functools import reduce
+
+students = [("小明", 90), ("小红", 85), ("小刚", 92)]
+print(sorted(students, key=itemgetter(1)))   # 按分数排序
+print(reduce(mul, [1, 2, 3, 4]))             # 输出 24
+```
+
+另一个常用工具是 functools.cmp_to_key。sorted 的 key 参数要求“给每个元素算一个可比较的键”，但有些排序规则没法化成键，只能写成“比较两个元素谁大谁小”的比较函数（返回负数、零、正数）。cmp_to_key 就是把这种老式比较函数包装成 key 能接受的形式：
+
+```python
+from functools import cmp_to_key
+
+def compare(a, b):
+    # 先按长度、再按字典序
+    if len(a) != len(b):
+        return len(a) - len(b)
+    return (a > b) - (a < b)
+
+words = ["banana", "fig", "apple", "kiwi"]
+print(sorted(words, key=cmp_to_key(compare)))
+```
+
+能用 key 表达的排序优先用 key（更快、更清晰），cmp_to_key 留给真正需要两两比较的场合。
 
 ## 练习
 

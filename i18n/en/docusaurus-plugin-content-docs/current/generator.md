@@ -136,6 +136,26 @@ for num in flatten_2d(nested_list):
 
 **Python 3.15 note**: generator expressions also accept `*` unpacking, so `list((*L for L in lists))` flattens nested lists just like unpacking in comprehensions (PEP 798). That said, `yield from` remains the clearer way to write it — prefer it.
 
+`yield from` does more than forward values: it also delegates `send()`, `throw()`, and `close()` to the sub-generator, and the sub-generator's `return` value becomes the value of the `yield from` expression:
+
+```python
+def sub():
+    received = yield "sub-generator ready"
+    yield f"received {received}"
+    return "sub-generator's return value"
+
+def main_gen():
+    result = yield from sub()   # send() data goes straight into sub
+    yield f"main got: {result}"
+
+g = main_gen()
+print(next(g))            # sub-generator ready
+print(g.send("hello"))    # received hello
+print(next(g))            # main got: sub-generator's return value
+```
+
+This full delegation is the essential difference between `yield from` and forwarding values with a hand-written loop.
+
 ### Sending Data to Generators
 
 Generators are bi-directional: they can yield data to the caller, and they can receive data back. 
@@ -201,6 +221,75 @@ processor.send(('search', ('test', "Just another test.")))
 Because generators preserve their execution frame, they maintain local state (like `search_counter`) across invocations without needing global variables or class properties. When a generator is suspended, it consumes no CPU cycles, making it highly efficient.
 
 Before Python introduced formal [asynchronous functions](asyncio), generators and the `yield` mechanic were the standard way to implement co-routines and cooperative multitasking. Today, Python's `async`/`await` syntax has replaced this pattern for concurrent programming, but generators remain the best tool for pipeline data processing.
+
+Here is a more elaborate example: two generators passing data back and forth through `yield` and `send()`:
+
+```python
+def generator_1(target):
+    while True:
+        # Receive data from outside
+        received = yield
+        print(f"[debug] Generator 1 received from outside: {received}")
+
+        # Send data to generator_2 and receive its reply
+        sent = f"{received} from Generator 1"
+        response = target.send(sent)
+        print(f"[debug] Generator 1 received Generator 2's reply: {response}")
+
+def generator_2():
+    while True:
+        # Receive data from generator_1
+        received = yield
+        print(f"[debug] Generator 2 received: {received}")
+
+        # Send a reply back to generator_1
+        sent = f"{received} from Generator 2"
+        yield sent
+
+# Create the generators
+gen2 = generator_2()
+gen1 = generator_1(gen2)
+
+# Prime them
+next(gen2)
+next(gen1)
+
+# Start passing data between them
+gen1.send("Doudou")
+```
+
+Output:
+
+```
+[debug] Generator 1 received from outside: Doudou
+[debug] Generator 2 received: Doudou from Generator 1
+[debug] Generator 1 received Generator 2's reply: Doudou from Generator 1 from Generator 2
+```
+
+The data travels back and forth between the two generators, picking up new text at each hop. Notice that the two generator functions take turns running: one runs for a while, pauses, lets the other run, then resumes. Before Python had [async functions](asyncio), this was exactly how concurrency was implemented — letting multiple tasks take turns so system resources were used efficiently. That role has now been completely taken over by the more direct and readable async functions.
+
+### Closing Generators and contextmanager
+
+To stop a generator before it is exhausted, call its `close()` method: it raises `GeneratorExit` at the `yield` where the generator is suspended. The generator may clean up in a `finally` block (close files, release connections) but must not yield new values, or `RuntimeError` is raised. Generators are also closed automatically when garbage-collected, so putting resource cleanup in a generator's `try`/`finally` is reliable. There is also a `throw()` method, which raises an arbitrary exception at the `yield` point for the generator to handle; it is used less often, but worth knowing exists.
+
+In practice, the most common use of generators is not producing data at all — it is `contextlib.contextmanager`, which turns a generator function ("before the `yield` is entry, after the `yield` is exit") into a context manager usable with `with`:
+
+```python
+from contextlib import contextmanager
+
+@contextmanager
+def open_log(path):
+    f = open(path, "a", encoding="utf-8")
+    try:
+        yield f          # the yielded value is the `as` variable
+    finally:
+        f.close()        # runs when leaving the with block, like close()
+
+with open_log("app.log") as log:
+    log.write("started\n")
+```
+
+The `close()`/`GeneratorExit` mechanism above is exactly what guarantees the cleanup code runs. When writing your own context managers, prefer this form; it is far more concise than hand-writing `__enter__`/`__exit__` classes.
 
 ## Generator Expressions
 

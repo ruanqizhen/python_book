@@ -279,6 +279,26 @@ product_dict = {(i, j): i*j for i in range(1, 5) for j in range(1, 5)}
 print(product_dict)
 ```
 
+## Set Comprehensions and Async Comprehensions
+
+Comprehensions come in two more forms. A set comprehension uses braces without key-value pairs and produces a set, with duplicates removed automatically:
+
+```python
+words = ["apple", "banana", "avocado", "cherry"]
+initials = {word[0] for word in words}
+print(initials)  # Output: {'a', 'b', 'c'} (order not guaranteed)
+```
+
+Async comprehensions are for asynchronous code: when the data source is an async iterator (for example, records arriving over the network), writing `async for` inside a comprehension collects the results directly into a list, set, or dict:
+
+```python
+async def collect():
+    # Assuming aiter_data() is an async generator
+    return [item async for item in aiter_data()]
+```
+
+They can only appear inside an `async` function. See the [asyncio](asyncio) chapter for async generators and async iteration.
+
 ## Assignment Expressions (The Walrus Operator)
 
 ### Basic Usage
@@ -342,6 +362,17 @@ print(y)  # Output: 3
 ```
 
 This prints `3` because `,` has lower precedence than `:=`. The expression evaluates to `(1, 3, 4)`. Write this as `(x, y := (3, 4))` if you intend to assign the tuple to `y`. Note that writing `((x, y) := (3, 4))` raises a syntax error because the walrus operator does not support unpacking targets.
+
+One more trap, and the one most likely to bite in practice: a variable bound with the walrus operator inside a comprehension leaks into the enclosing scope. The comprehension's own loop variable stays local, but a `:=` target is bound in the scope that contains the comprehension:
+
+```python
+numbers = [1, 2, 3, 4, 5]
+squares = [square for x in numbers if (square := x*x) > 5]
+print(square)   # Prints 25: square leaked out, holding its last bound value
+print(x)        # NameError: the loop variable x does not leak
+```
+
+Occasionally this leak is used deliberately (keeping the last intermediate value after the comprehension runs), but more often it is accidental pollution. Give walrus-bound variables names that will not collide with the outer scope.
 
 ## Exercises
 

@@ -13,7 +13,7 @@ import tempfile
 import time
 
 def my_slow_function():
-    start_time = time.time()    # Record start time
+    start_time = time.perf_counter()    # Record start time
     
     # The block below is the code from the original function, writing some data to a temporary file
     # Create a temporary file
@@ -27,14 +27,14 @@ def my_slow_function():
         temp_file_path = temp_file.name  
     # Original function code ends here
     
-    end_time = time.time()       # Record end time
+    end_time = time.perf_counter()       # Record end time
     print(end_time - start_time) # Print the total execution time of the function
     
     # Return statement of the original function below
     return temp_file_path
 ```
 
-In the code above, `my_slow_function()` creates a temporary file and writes data to it. We use `time.time()` at the beginning and the end of the function to record the system time. The difference between these two timestamps represents the total execution time.
+In the code above, `my_slow_function()` creates a temporary file and writes data to it. We use `time.perf_counter()` at the beginning and the end of the function to record timestamps. `perf_counter` is a monotonic, high-resolution clock made for measuring durations; do not time code with `time.time()` — that is the wall clock, which system time synchronization (NTP) can jump forwards or backwards, corrupting the interval. The difference between the two timestamps is the total execution time.
 
 ### A Generic Timer Function
 
@@ -46,9 +46,9 @@ import time
 
 # This is the generic timing function
 def timer(func):
-    start_time = time.time()      # Record start time
+    start_time = time.perf_counter()      # Record start time
     result = func()               # Run target function
-    end_time = time.time()        # Record end time
+    end_time = time.perf_counter()        # Record end time
     print(end_time - start_time)  # Print the total execution time of the function
     return result
     
@@ -83,9 +83,9 @@ import tempfile
 def timer(func):
     """Decorator: Measure and print function execution time"""
     def wrapper(*args, **kwargs):
-        start_time = time.time()        # Record start time
+        start_time = time.perf_counter()        # Record start time
         result = func(*args, **kwargs)  # Run target function
-        end_time = time.time()          # Record end time
+        end_time = time.perf_counter()          # Record end time
         print(f"{func.__name__} ran in: {end_time - start_time:.6f} seconds")
         return result
     return wrapper
@@ -158,9 +158,9 @@ def timer(func):
     """Decorator: Measure and print function execution time"""
     @wraps(func)
     def wrapper(*args, **kwargs):
-        start_time = time.time()        # Record start time
+        start_time = time.perf_counter()        # Record start time
         result = func(*args, **kwargs)  # Run target function
-        end_time = time.time()          # Record end time
+        end_time = time.perf_counter()          # Record end time
         print(f"{func.__name__} ran in: {end_time - start_time:.6f} seconds")
         return result
     return wrapper
@@ -263,38 +263,45 @@ Test function result: 12
 
 ### Caching Function Results
 
-Caching (or memoization) stores function outputs based on their inputs, preventing redundant calculations. Consider the following implementation:
+Caching (memoization) is one of the classic uses of decorators: remember a function's return value for each set of arguments, and return it directly on repeat calls instead of recomputing. In real code you do not implement this yourself — `functools` provides two ready-made decorators:
+
+- `@functools.cache`: unbounded cache, suitable when the number of distinct argument combinations is limited (recursive Fibonacci, for example);
+- `@functools.lru_cache(maxsize=128)`: bounded cache that evicts the least recently used results when full, suitable when argument combinations are numerous. `maxsize=None` means unbounded.
+
+```python
+from functools import cache
+
+@cache
+def fibonacci(n):
+    if n <= 1:
+        return n
+    return fibonacci(n - 1) + fibonacci(n - 2)
+
+print(fibonacci(100))            # instant, thanks to the cache
+print(fibonacci.cache_info())    # hit/miss statistics
+```
+
+We met [memoized recursion](recursive) earlier; with `@cache` you just add one decorator line instead of modifying the function body.
+
+To understand the principle, here is a hand-written version. Note that the wrapper must accept both `*args` and `**kwargs` — otherwise calling the decorated function with keyword arguments raises `TypeError` — and the cache key must include both (kwargs converted to a hashable form):
 
 ```python
 from functools import wraps
 
 def memoize(func):
-    cache = {}
+    cache_dict = {}
     @wraps(func)
-    def wrapper(*args):
-        if args not in cache:
-            cache[args] = func(*args)
-        return cache[args]
+    def wrapper(*args, **kwargs):
+        key = (args, tuple(sorted(kwargs.items())))
+        if key not in cache_dict:
+            cache_dict[key] = func(*args, **kwargs)
+        return cache_dict[key]
     return wrapper
 ```
 
-In this decorator, `cache` is a dictionary defined in the enclosure. The `wrapper` checks if `args` already exists as a key in `cache`. If it does, it returns the cached value directly; otherwise, it computes the value, caches it, and then returns it. This technique is highly effective for optimizing expensive functions that are repeatedly called with the same inputs.
+The gaps between this and the standard library are exactly what to watch for: no size limit (memory can grow without bound), not thread-safe, no statistics like `cache_info`. Use the hand-written version to learn the principle; use `functools.cache` or `lru_cache` in real code.
 
-When we introduced recursive functions, we covered a [memoized recursion](recursive#recursion-with-caching-memoization) algorithm. With this decorator, there is no need to modify the function code to add caching; you simply add the decorator to a function that previously lacked caching:
-
-```python
-@memoize
-def fibonacci(n):
-    if n <= 1:
-        return n
-    else:
-        return fibonacci(n - 1) + fibonacci(n - 2)
-
-# Test
-print(fibonacci(30))  # With caching, we can easily compute large Fibonacci numbers
-```
-
-Note: The simple caching implementation above requires that the function's arguments be hashable, meaning the arguments cannot contain mutable objects like lists or dictionaries. If you need to handle complex arguments, it is recommended to use `functools.lru_cache` from Python's standard library.
+Caching also requires hashable arguments — no lists or dictionaries — and the cached function should be pure: same input, same output, no side effects. Cache a function that reads files, queries a database, or depends on the current time, and you will be served stale results.
 
 ### Parameter Validation
 
@@ -443,4 +450,62 @@ try:
     print(result)
 except ValueError as e:
     print(f"Still failed after multiple attempts: {e}")
+```
+
+The retry decorator above is a teaching demo; real code must avoid several traps. It catches every `Exception`, including errors that will never succeed on retry (bad arguments, permission denied) — retry only expected transient failures (network timeouts, connection resets), and make the exception types a parameter. It waits a fixed delay with no backoff or jitter, so many clients retrying in lockstep can knock a recovering server over again; production code uses exponential backoff. And it logs nothing, so afterwards there is no record of how many retries happened or why. For real projects, consider a mature library such as tenacity.
+
+### Decorating Async Functions
+
+Decorators so far wrap synchronous functions. If the decorated function is `async`, the wrapper must be `async def` too, and must `await` the original; a synchronous wrapper around a coroutine runs its timing/logging logic before the coroutine actually executes, measuring nonsense:
+
+```python
+import time
+from functools import wraps
+
+def async_timer(func):
+    @wraps(func)
+    async def wrapper(*args, **kwargs):
+        start = time.perf_counter()
+        result = await func(*args, **kwargs)
+        print(f"{func.__name__} ran in {time.perf_counter() - start:.6f} seconds")
+        return result
+    return wrapper
+```
+
+### Other Useful Decorators
+
+`functools` has a few more decorators worth knowing. `singledispatch` dispatches on the type of the first argument — a lightweight form of function overloading:
+
+```python
+from functools import singledispatch
+
+@singledispatch
+def describe(obj):
+    return f"a {type(obj).__name__}"
+
+@describe.register
+def _(obj: list):
+    return f"a list of {len(obj)} elements"
+
+print(describe([1, 2, 3]))   # a list of 3 elements
+print(describe(42))          # a int
+```
+
+`cached_property` is for classes: compute an expensive attribute once, cache it, and serve the cached value afterwards. Unlike `property`, it computes only once, which suits derived data that never changes after the object is created:
+
+```python
+from functools import cached_property
+
+class Report:
+    def __init__(self, data):
+        self.data = data
+
+    @cached_property
+    def summary(self):
+        print("computing...")   # printed only once
+        return sum(self.data)
+
+r = Report([1, 2, 3])
+print(r.summary)
+print(r.summary)   # served from cache, no recomputation
 ```
