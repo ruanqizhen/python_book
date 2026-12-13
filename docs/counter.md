@@ -96,6 +96,8 @@ print(dict(names_by_first_letter))
 # 输出: {'S': ['Smith'], 'J': ['Johnson', 'Jones'], 'W': ['Williams'], 'B': ['Brown'], 'D': ['Davis']}
 ```
 
+使用 defaultdict 时有一个副作用要留意：**访问一个不存在的键，会把这个键真的插入字典**。也就是说，只是查一下 `counts['西瓜']`，字典里就多了一个值为 0 的键，`len(counts)` 也随之变化。如果只是想查询而不想改变字典，应该用 `counts.get('西瓜', 0)` 或先用 `in` 判断，不要直接下标访问。
+
 ## Counter 类
 
 Python 中还带有一个专门用于统计计数的字典的子类 Counter。使用它进行计数更简洁：
@@ -123,6 +125,8 @@ print(counts.most_common(2))  # 输出： [('苹果', 3), ('香蕉', 2)]
 Counter 类还重载了加法 `+`、减法 `-`、交集 `&` 和并集 `|` 运算符，用于对计数器进行相应的数学运算：
 
 ```python
+from collections import Counter
+
 c1 = Counter(a=3, b=1)
 c2 = Counter(a=1, b=2)
 
@@ -139,6 +143,12 @@ c1 & c2  # 输出: Counter({'a': 1, 'b': 1})
 c1 | c2  # 输出: Counter({'a': 3, 'b': 2})
 ```
 
+
+注意减法（以及交集、并集）的结果会**丢弃计数为零或负数的元素**：上面 `c1 - c2` 中 b 的计数是 $1 - 2 = -1$，所以结果里干脆没有 b。想保留负数计数，需要用 `subtract` 方法原地相减。另外，Python 3.10 起 Counter 还有 `total()` 方法，返回所有计数之和，相当于 `sum(counts.values())`。
+
+## 有序字典 OrderedDict
+
+自 Python 3.7 起，普通 `dict` 就保证按插入顺序迭代，所以大多数场景已经不需要 `collections.OrderedDict` 了。它仍然保留两个普通 dict 没有的特性：一是 `move_to_end(key)` 方法，可以把某个键移到最前面或最后面；二是**相等比较对顺序敏感**——`OrderedDict(a=1, b=2) != OrderedDict(b=2, a=1)`，而普通 dict 的相等比较不看顺序。这两个特性使它在实现 LRU 缓存（最近最少使用淘汰）时仍然顺手：每次访问就 `move_to_end`，淘汰时删掉最前面的键即可。如果不需要这两点，用普通 dict 就够了。
 
 ## pandas 库
 
@@ -187,11 +197,13 @@ print(counts)
 
 # 输出：
 # Fruit
-# 苹果   3
-# 香蕉   2
-# 桔子   1
+# 桔子    1
+# 苹果    3
+# 香蕉    2
 # dtype: int64
 ```
+
+注意输出顺序不是数据中首次出现的顺序。`groupby` 默认 `sort=True`，会按分组键排序（这里按字符串的 Unicode 编码排序），所以桔子排在最前面。如果希望保持首次出现的顺序，可以写 `df.groupby('Fruit', sort=False)`，输出就是苹果、香蕉、桔子。
 
 
 ## 使用数组计数

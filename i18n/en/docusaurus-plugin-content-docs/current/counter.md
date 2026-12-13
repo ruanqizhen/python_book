@@ -98,6 +98,8 @@ print(dict(names_by_first_letter))
 # Output: {'S': ['Smith'], 'J': ['Johnson', 'Jones'], 'W': ['Williams'], 'B': ['Brown'], 'D': ['Davis']}
 ```
 
+One side effect of `defaultdict` is worth remembering: **accessing a missing key actually inserts it into the dictionary**. Merely looking up `counts['watermelon']` adds a new key with value 0, and `len(counts)` grows accordingly. If you only want to query without mutating the dictionary, use `counts.get('watermelon', 0)` or test with `in` first instead of indexing directly.
+
 ## Counter Class
 
 Python's collections module also includes a specialized `dict` subclass called `Counter`, which is designed specifically for counting items. Using `Counter` makes frequency counting exceptionally clean and concise:
@@ -125,6 +127,8 @@ print(counts.most_common(2))  # Output: [('apple', 3), ('banana', 2)]
 The `Counter` class also overloads standard mathematical operators such as addition (`+`), subtraction (`-`), intersection (`&`), and union (`|`) to allow direct mathematical operations on multiple counters:
 
 ```python
+from collections import Counter
+
 c1 = Counter(a=3, b=1)
 c2 = Counter(a=1, b=2)
 
@@ -140,6 +144,13 @@ c1 & c2  # Output: Counter({'a': 1, 'b': 1})
 # Union
 c1 | c2  # Output: Counter({'a': 3, 'b': 2})
 ```
+
+
+Note that subtraction (and likewise intersection and union) **discards elements whose count becomes zero or negative**: in `c1 - c2` above, the count of `b` would be $1 - 2 = -1$, so `b` simply disappears from the result. Use the in-place `subtract` method if you need to keep negative counts. Since Python 3.10, `Counter` also has a `total()` method returning the sum of all counts, equivalent to `sum(counts.values())`.
+
+## OrderedDict
+
+Since Python 3.7, a plain `dict` already iterates in insertion order, so `collections.OrderedDict` is rarely needed anymore. It still offers two things a plain dict does not: a `move_to_end(key)` method that moves a key to either end, and **order-sensitive equality**—`OrderedDict(a=1, b=2) != OrderedDict(b=2, a=1)`, whereas plain dict equality ignores order. These two features make it handy for implementing an LRU (least recently used) cache: call `move_to_end` on every access and evict from the front. If you need neither, a plain dict is enough.
 
 ## pandas Library
 
@@ -191,6 +202,8 @@ print(counts)
 # orange    1
 # dtype: int64
 ```
+
+Note that this output happens to match the order of first appearance only by coincidence: `groupby` defaults to `sort=True`, so groups are **sorted by key** (apple < banana < orange here). With keys whose sorted order differs from their appearance order, the output order will differ too. Pass `sort=False`—as in `df.groupby('Fruit', sort=False)`—to keep the order in which groups first appear.
 
 ## Counting with Arrays
 

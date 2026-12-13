@@ -49,27 +49,27 @@ quadratic_time(arr)
 
 Because this function contains nested loops that both iterate over the same list, its time complexity is $O(n^2)$.
 
-These are examples of **polynomial time complexities**. Algorithms in this category are generally considered practical and scalable. However, if an algorithm's complexity exceeds polynomial growth—such as factorial time $O(n!)$—it quickly becomes unusable for practical input sizes. (Note: when discussing math algorithms, $n$ often represents the numerical value of the input rather than the count of items in a collection).
+These are examples of **polynomial time complexities**. Algorithms in this category are generally considered practical and scalable. However, if an algorithm's complexity exceeds polynomial growth—such as factorial time $O(n!)$—it quickly becomes unusable for practical input sizes. Do not confuse the size of the result with the amount of work: computing the factorial $n!$ itself takes only $n$ multiplications, i.e. $O(n)$ time. $O(n!)$ describes problems like enumerating all permutations of $n$ elements—there are $n!$ of them, so merely listing them takes that many steps.
 
-Another highly inefficient class is **exponential time** $O(2^n)$. We previously saw a recursive [Fibonacci sequence algorithm](recursive#calculating-the-fibonacci-sequence) that exhibits $O(2^n)$ complexity. For such algorithms, a standard computer will struggle to compute results for input values greater than 30. Naturally, even when staying within polynomial bounds, we always strive to find the algorithm with the lowest possible complexity.
+Another highly inefficient class is **exponential time** $O(2^n)$. We previously saw a naive recursive [Fibonacci sequence algorithm](recursive#calculating-the-fibonacci-sequence); its actual complexity is $\Theta(\varphi^n)$ with $\varphi \approx 1.618$ (often loosely written as the upper bound $O(2^n)$). For such algorithms, a standard computer will struggle to compute results for input values greater than 30. At the end of this chapter we will see how dynamic programming brings this problem down to $O(n)$. Naturally, even when staying within polynomial bounds, we always strive to find the algorithm with the lowest possible complexity.
 
 ## Determining Prime Numbers
 
 Let's examine the complexity of prime factorization. If we have a number $n$ that is the product of two prime numbers, how long does it take to find those factors?
 
-To illustrate, suppose the two primes are $17$ and $19$. Multiplying them is simple: $17 \times 19 = 323$. For a computer, multiplying two numbers is extremely fast and takes constant time, or $O(1)$. 
+To illustrate, suppose the two primes are $17$ and $19$. Multiplying them is simple: $17 \times 19 = 323$. For ordinary-sized integers, multiplication can be treated as constant time, $O(1)$; but note this only holds for numbers that fit in a CPU register. Python integers have arbitrary precision, and multiplying two thousand-digit numbers takes work that grows with the number of digits (CPython uses the Karatsuba algorithm for large multiplications). It is not truly $O(1)$—it is merely far faster than the factoring we are about to discuss.
 
-However, factoring $323$ back into its prime components is much harder. We must check divisibility starting from the smallest prime ($2$), then $3$, $5$, and so on, until we reach $17$. In the worst case—where $n$ is the square of a prime—we must test up to $\sqrt{n}$ numbers. Thus, the time complexity of factoring $n$ using trial division is $O(\sqrt{n})$.
+Factoring $323$ back into its prime components is much harder. We must check divisibility starting from the smallest prime ($2$), then $3$, $5$, and so on, until we reach $17$. In the worst case—where $n$ is the product of two primes of similar size—we must test divisors up to about $\sqrt{n}$, so trial division needs on the order of $\sqrt{n}$ divisions. Skipping even numbers and other obvious non-primes speeds this up by a constant factor, but the order of magnitude stays $\sqrt{n}$.
 
-While we can optimize this search by skipping even numbers, the complexity remains $O(\sqrt{n})$, which is significantly slower than $O(1)$ multiplication. For a huge number like $10^{100}$, the square root ($10^{50}$) is still astronomical. If $n$ is the product of two primes larger than $10^{10}$, factoring it on a standard computer becomes practically impossible.
+Here is the key point: the input size of such a problem is not the value $n$ itself, but its number of digits, i.e. $\log n$. Performing $\sqrt{n}$ trial divisions is $2^{(\text{digits})/2}$ operations—**exponential** in the input length. This is the real source of RSA's security below: each extra digit more than doubles the factoring work, while the work of multiplying grows only slowly.
 
-This asymmetric relationship between multiplication and factoring forms the foundation of modern cryptography. The **RSA encryption algorithm** relies directly on the fact that multiplying two primes is trivial ($O(1)$), while factoring their product is computationally infeasible. 
+This asymmetric relationship between multiplication and factoring forms the foundation of modern cryptography. The **RSA encryption algorithm** relies on the fact that multiplying two primes is easy, while factoring their product back is infeasible. In outline:
 
-In simple terms:
-1. User A generates two massive primes and sends their product to User B as a public encryption key.
-2. User B encrypts a message using this public key and sends it to User A.
-3. Decrypting the message requires knowing the original two prime numbers. 
-An eavesdropper intercepting the encrypted message only knows the product key. To decrypt it, they must factor the composite number back into its prime components. By choosing sufficiently large primes, User A ensures that this factorization would take the eavesdropper thousands of years to compute, keeping the communication secure.
+1. User A picks two large primes $p$ and $q$, computes $n = p \times q$, chooses a public exponent $e$, and gives $(n, e)$ to User B as the **public key**. The public key can be shared openly; an eavesdropper C intercepting it gains nothing.
+2. User B encrypts a message with the public key and sends it to A.
+3. A decrypts with $(n, d)$, where the private exponent $d$ is derived from $p$ and $q$. Note that decryption does not use the two primes directly, but the exponent $d$ computed from them. C knows only $n$ and $e$; to recover $d$, C must first factor $n$ into $p$ and $q$.
+
+In real deployments, $n$ is typically 2048 bits long (so $p$ and $q$ are each about 1024 bits, around $10^{308}$), and factoring a number that large is beyond reach for the foreseeable future. By contrast, primes of size $10^{10}$ (about 34 bits) give a product of only about 67 bits, which an ordinary computer factors in milliseconds—no security at all.
 
 This approach raises a new problem: how does User A find two massive prime numbers? A cannot select them from a precompiled table, as an attacker could use the same table. If A generates a random large number, how can they verify it is prime? Using trial division would take just as long as the attacker's search, which is impractical.
 
@@ -78,7 +78,7 @@ $$a^{p-1} \equiv 1 \pmod p$$
 (In other words, $a^{p-1} - 1$ is divisible by $p$). We can use this theorem to test if a number is prime.
 
 Two important caveats apply to this test:
-1. **Fermat Pseudoprimes**: Some composite numbers (like Carmichael numbers) can satisfy this formula. To minimize false positives, we run the test using several different prime bases (e.g., $a \in \{2, 3, 5, 7, 11\}$).
+1. **It is only a probabilistic test**: Fermat's Little Theorem says "if $p$ is prime, then $a^{p-1} \equiv 1 \pmod p$ for every $a$ coprime to $p$"—the converse does not hold. Some composite numbers also satisfy the formula. Testing several bases (e.g., $a \in \{2, 3, 5, 7, 11\}$) rules out most of them, but **Carmichael numbers** (such as 561 and 252601) satisfy the formula for *every* coprime base, so no number of extra bases can exclude them. Passing the Fermat test only means "probably prime", never a guarantee.
 2. **Modular Exponentiation**: Because $a^{p-1}$ would yield an astronomically large number that exceeds system memory, we must perform the exponentiation using modular arithmetic. By taking the remainder (modulo $p$) at each step of the calculation, we keep the numbers small and prevent arithmetic overflow.
 
 The code for this algorithm is as follows:
@@ -135,6 +135,43 @@ def is_prime(n):
     return True
 ```
 
+Both `is_prime` versions above are Fermat tests, and both misclassify Carmichael numbers as prime: `is_prime(252601)` returns `True`, yet $252601 = 41 \times 61 \times 101$ is composite. In practice, the stronger **Miller-Rabin primality test** is used instead. It is also probabilistic in general, but no composite number fools every base; moreover, for integers below $2^{64}$ there is a known fixed set of bases that makes the result **deterministic**:
+
+```python
+def is_prime(n):
+    """Deterministic Miller-Rabin test, valid for n < 2**64."""
+    if n < 2:
+        return False
+    # Trial-divide by small primes first to reject most composites quickly
+    for p in [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37]:
+        if n % p == 0:
+            return n == p
+    # Write n - 1 as d * 2**r with d odd
+    d, r = n - 1, 0
+    while d % 2 == 0:
+        d //= 2
+        r += 1
+    # This set of bases is deterministic for all 64-bit integers
+    for a in [2, 325, 9375, 28178, 450775, 9780504, 1795265022]:
+        if a % n == 0:
+            continue
+        x = pow(a, d, n)
+        if x == 1 or x == n - 1:
+            continue
+        for _ in range(r - 1):
+            x = x * x % n
+            if x == n - 1:
+                break
+        else:
+            return False  # Found a witness: n is composite
+    return True
+
+print(is_prime(252601))      # False: a Carmichael number the Fermat test misses
+print(is_prime(1000000007))  # True
+```
+
+The primes needed for RSA have thousands of bits, beyond the 64-bit range. Miller-Rabin still applies there, just with a probabilistic conclusion: testing a handful of random bases drives the error probability far below the chance of a hardware fault, which is more than good enough in practice.
+
 ## Space Complexity
 
 Space complexity describes the amount of memory an algorithm consumes relative to the size of the input data. Like time complexity, it is expressed using Big O notation to show how memory usage scales.
@@ -170,3 +207,37 @@ print(result)
 ```
 
 This function generates a list of size $n$, meaning its memory consumption grows linearly with the input, resulting in a space complexity of $O(n)$.
+
+## An Introduction to Dynamic Programming
+
+Earlier we noted that the naive recursive Fibonacci algorithm runs in $\Theta(\varphi^n)$ time. The culprit is not recursion itself but **repeated work**: computing `fib(5)` requires `fib(4)` and `fib(3)`, and computing `fib(4)` requires `fib(3)` all over again. Subproblems are re-solved exponentially many times.
+
+**Dynamic programming** (DP) targets exactly this situation—a problem that decomposes into overlapping subproblems: solve each subproblem once, store the answer, and look it up afterwards. The easiest form is **memoization**, i.e. adding a cache to the recursive function. The standard library's `functools.lru_cache` does precisely this (see [the caching section of the decorators chapter](decorator#caching-function-results)):
+
+```python
+from functools import lru_cache
+
+@lru_cache(maxsize=None)
+def fib(n):
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+print(fib(50))  # 12586269025, computed instantly
+```
+
+With the cache, each `fib(k)` is genuinely computed only once, so the total time drops to $O(n)$, at the cost of $O(n)$ cache space (plus the recursion stack).
+
+If you also want to save that space, rewrite the recursion as an **iteration** from the smallest subproblem upward, keeping only the last two values:
+
+```python
+def fib_iter(n):
+    a, b = 0, 1
+    for _ in range(n):
+        a, b = b, a + b
+    return a
+
+print(fib_iter(50))  # 12586269025
+```
+
+This version runs in $O(n)$ time and $O(1)$ space. The three versions together illustrate the DP mindset: first see how the subproblems overlap, then choose between top-down memoization and bottom-up iteration. Classic problems such as climbing stairs, knapsack, and longest common subsequence all follow the same pattern.

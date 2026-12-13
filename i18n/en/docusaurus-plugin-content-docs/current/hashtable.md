@@ -12,7 +12,7 @@ The core of a hash table is how it converts a complex key (such as the string `'
 
 A good hash function must satisfy the following criteria:
 
-1. **Determinism**: It must always produce the same output index for a given input key.
+1. **Determinism**: It must produce the same output for a given input key. Note that Python deliberately **randomizes** `hash()` for strings and bytes (controlled by the `PYTHONHASHSEED` environment variable): within one run the result is deterministic, but `hash('apple')` may differ every time the interpreter starts. This defends against hash-collision attacks (hash DoS), where an attacker crafts many keys that collide to slow a service to a crawl. So never store `hash()` results for use across processes, and do not rely on any hash-dependent iteration order (dictionary insertion order, by contrast, is guaranteed; see below).
 2. **Efficiency**: It must be extremely fast to compute.
 3. **Uniform distribution**: It should distribute keys as evenly as possible across the slots of the array to minimize "collisions."
 
@@ -20,19 +20,19 @@ If we imagine the array as a row of drawers, the hash function acts as the recep
 
 ## Hash Table Operations
 
-In an ideal scenario (where the hash function is well-designed and no collisions occur), the three primary operations of a hash table are highly efficient:
+When the hash function is well designed and collisions are rare, the three primary operations of a hash table are highly efficient. Note that the $O(1)$ figures below are **average-case**; if many keys collide at the same slot, the worst case degrades to $O(n)$.
 
 1. **Insert**:
    * Compute the hash of the key to find the corresponding index, then store the key-value pair at that index.
-   * Time complexity: $O(1)$.
+   * Time complexity: average $O(1)$, worst case $O(n)$.
 
 2. **Search**:
    * Retrieve the index for the key via the hash function, go directly to that memory location, and fetch the value.
-   * Time complexity: $O(1)$.
+   * Time complexity: average $O(1)$, worst case $O(n)$.
 
 3. **Delete**:
    * Retrieve the index, go directly to that location, and remove the key-value pair.
-   * Time complexity: $O(1)$.
+   * Time complexity: average $O(1)$, worst case $O(n)$.
 
 ## Collisions and Resolutions
 
@@ -66,7 +66,7 @@ Regardless of the collision resolution strategy, as the number of elements in a 
 
 $$\text{Load Factor} = \frac{\text{Number of Elements}}{\text{Hash Table Capacity}}$$
 
-When the load factor exceeds a threshold (typically 0.75), lookup performance degrades. To maintain efficiency, the table undergoes **rehashing**: a larger array (usually twice the size) is allocated, and all existing keys are re-hashed and moved into the new array. Although rehashing is an $O(n)$ operation, it occurs infrequently enough that the amortized cost of insertions remains $O(1)$.
+When the load factor exceeds some threshold, lookup performance degrades. To maintain efficiency, the table undergoes **rehashing**: a larger array is allocated, and all existing keys are re-hashed and moved into the new array. Although rehashing is an $O(n)$ operation, it occurs infrequently enough that the amortized cost of insertions remains $O(1)$ on average. The exact parameters differ by implementation: a threshold of 0.75 with doubling is how Java's `HashMap` does it, whereas CPython's dict resizes when its usable capacity is about two-thirds full, growing by roughly 4x for small tables and 2x for large ones. Treat these numbers as illustrations, not laws of hash tables.
 
 ## Manually Implementing a Simple Hash Table
 
@@ -125,11 +125,13 @@ print(hash_table.search('age'))   # Output: None
 
 ```
 
+This hand-written implementation is only meant to illustrate the principle, and two simplifications deserve a note. First, `search` returns `None` when the key is absent, but if the stored value itself is `None`, the caller cannot distinguish "not found" from "found, and the value is None"—a real dict solves this by raising `KeyError`, or via `dict.get(key, default)`. Second, it never resizes: the table size is fixed at 10, so as more elements are inserted, collisions pile up and lookups degrade; `size=0` even raises a division-by-zero error. Production implementations (such as the CPython dict below) resize automatically when the load factor grows too high.
+
 ## Hash Table Implementation in Python
 
-Python's built-in dictionaries (`dict`) and sets (`set`) are implemented using hash tables under the hood. However, Python's internal implementation is highly optimized: it uses open addressing (specifically, pseudo-random probing) and underwent a major structural redesign in Python 3.6.
+Python's built-in dictionaries (`dict`) and sets (`set`) are both implemented as hash tables using open addressing (specifically, pseudo-random probing). Their layouts differ, however: the "compact hash table" redesign described below (introduced in Python 3.6 and part of the language specification since 3.7) **applies only to dict**. A `set` still uses the traditional sparse open-addressing table, which is also why set iteration order is not guaranteed. Keep the distinction in mind while reading this section.
 
-### Traditional Hash Table (Before Python 3.6)
+### Traditional Hash Table (dict Before Python 3.6, and set Today)
 
 Historically, Python dictionaries were large, sparse arrays where each slot (entry) stored the hash value, key pointer, and value pointer.
 
@@ -156,12 +158,12 @@ This structure suffers from **high memory overhead**. To minimize collisions, th
 
 To optimize memory usage and preserve insertion order, Python 3.6 introduced a compact dictionary layout that splits the data structure into two separate arrays:
 
-1. **indices**: Stores only the index mappings (if the dictionary capacity is small, each slot takes only 1 byte).
-2. **entries**: Stores the actual key-value data compactly in insertion order, with no gaps.
+1. **indices**: Stores only the index mappings, so it is very small. Each slot's width grows with the number of entries: 1 byte per slot while there are at most 128 entries, then 2, 4, and 8 bytes. Slots do not hold null pointers either: an empty slot stores the sentinel -1, and a slot whose element was deleted stores -2 (a "dummy"), telling lookups "something used to be here; keep probing".
+2. **entries**: Stores the actual key-value data compactly in insertion order. There are no gaps right after insertion, but deletions leave dummy holes in `entries` that are only cleaned up at the next resize.
 
 For the same dictionary `d = {'Alice': 'A', 'Bob': 'B', 'Charlie': 'C'}`, the compact layout is structured as follows:
 
-```python
+```text
 # The entries array is stored in insertion order, compact, with no wasted space
 entries = [
     DictEntry(hash2, 'Alice', 'A'),   # Index 0
@@ -171,7 +173,7 @@ entries = [
 
 # The indices array serves as the hash index table
 # Suppose Alice's hash modulo is 5, Bob's is 1, Charlie's is 7
-indices = [None, 1, None, None, None, 0, None, 2]
+indices = [-1, 1, -1, -1, -1, 0, -1, 2]  # -1 marks an empty slot
 
 ```
 
@@ -183,26 +185,26 @@ indices = [None, 1, None, None, None, 0, None, 2]
 
 **Significance of This Change**:
 
-* **Memory Efficiency**: The sparse `indices` array is extremely small, and the larger `entries` array has no empty slots.
+* **Memory Efficiency**: The sparse `indices` array is extremely small, and the larger `entries` array has essentially no empty slots (apart from dummy holes left by deletions).
 * **Insertion Ordering**: Because elements are appended sequentially to the `entries` array, the iteration order matches insertion order. Starting in Python 3.7, dictionaries are officially guaranteed to maintain insertion order.
 
 ## Hash Table Application Examples
 
-The primary advantage of hash tables is their near-instantaneous lookup speed, making them ideal for deduplication, frequency counting, and fast key-value lookups.
+The primary advantage of hash tables is their average-$O(1)$ lookup speed, making them ideal for deduplication, frequency counting, and fast key-value lookups.
 
 ### Example: Longest Consecutive Sequence
 
 **Problem**: Given an unsorted array of integers, find the length of the longest consecutive sequence.
 For example: `[100, 4, 200, 1, 3, 2]`, the longest consecutive sequence is `[1, 2, 3, 4]`, with a length of 4.
 
-**Approach**: If we use sorting, the time complexity is $O(n \log n)$. By using a hash set (Set), we can reduce the lookup time to $O(1)$, achieving an $O(n)$ solution.
+**Approach**: If we use sorting, the time complexity is $O(n \log n)$. By using a hash set, lookups take average $O(1)$ time, achieving an average-$O(n)$ solution.
 
 ```python
 def longest_consecutive(nums):
     if not nums:
         return 0
 
-    # Convert the array into a set for O(1) lookups
+    # Convert the array into a set for average-O(1) lookups
     num_set = set(nums)
     longest_streak = 0
 
