@@ -32,9 +32,12 @@ Create a `.env` text file in your project root directory and add your credential
 ```text
 # .env file contents
 OPENAI_API_KEY="sk-your-OpenAI-key..."
+ANTHROPIC_API_KEY=sk-ant-your-anthropic-key...
 DEEPSEEK_API_KEY="sk-your-DeepSeek-key..."
 
 ```
+
+One more step you must not skip: if the project is managed with Git, put `.env` into your `.gitignore` file (a line containing just `.env`). Otherwise a single `git add .` can push your keys to GitHub and undo all this caution.
 
 In your Python script, you can load and retrieve these variables securely:
 
@@ -78,12 +81,12 @@ client = OpenAI()
 
 # 3. Send the request
 response = client.chat.completions.create(
-    model="gpt-4o",  # Specify the model name to use
+    model="gpt-6.2-sol",  # Specify the model name (model names change fast; check the official models page)
     messages=[
         {"role": "system", "content": "You are a Python programming master who always speaks in a martial arts style."},
         {"role": "user", "content": "Explain in one sentence what a list is in Python?"}
     ],
-    temperature=0.7  # Controls the randomness of the response: 0 is most precise, 1 is most creative
+    temperature=0.7  # Controls randomness: 0 is most precise, higher is more creative
 )
 
 # 4. Extract and print the AI's reply
@@ -93,13 +96,30 @@ print(response.choices[0].message.content)
 
 **How It Works:**
 
-* **`model`**: Selects the target LLM version (e.g., `gpt-4o`).
+* **`model`**: Selects the target LLM version. At the time of writing, OpenAI's everyday choice is `gpt-6.2-sol`, with `gpt-6-luna` as the cheaper, faster tier. Model names are the fastest-expiring thing in this book: old models are continually retired and shut down, so always confirm the current name on the official models page instead of treating any name as eternal truth.
 * **`messages`**: A list of messages representing the conversation history. Each message has a specific `role`:
   * `"system"`: Sets the assistant's behavior, persona, or guidelines.
   * `"user"`: Represents prompts submitted by the user.
   * `"assistant"`: Represents the model's responses. In a multi-turn chat, feeding previous assistant messages back to the API helps the model retain context.
 
-* **`temperature`**: Controls response creativity. Higher values (e.g., 0.8) lead to more diverse, creative answers, while lower values (e.g., 0.0) make the output deterministic and precise.
+* **`temperature`**: Controls response creativity; OpenAI's range is 0 to 2. Higher values (e.g., 0.8) lead to more diverse, creative answers, while lower values (e.g., 0.0) make the output deterministic and precise. Note that newer reasoning models may not support this parameter at all — it may be ignored or rejected — so check when you switch models.
+
+### Two Interfaces: Responses and Chat Completions
+
+The example above uses the **Chat Completions** interface (`client.chat.completions.create`). It is simple and direct, and it is the de facto standard that other providers mirror — DeepSeek in the next section speaks exactly this format — so this book uses it as the main thread.
+
+You should also know that OpenAI's officially recommended entry point for new work is now the **Responses API** (`client.responses.create`), where new features usually land first. It is a little more concise, and the reply can be read straight from `response.output_text`:
+
+```python
+response = client.responses.create(
+    model="gpt-6.2-sol",
+    instructions="You are a Python master who speaks in the style of a martial-arts novel.",
+    input="Explain in one sentence what a list is in Python?"
+)
+print(response.output_text)
+```
+
+Which to choose? If you only call OpenAI and want the newest features, use Responses. If you want to switch freely between OpenAI, DeepSeek, and other compatible services, use Chat Completions. The core concepts — models, messages, streaming, tool calling — carry over between the two.
 
 ## Interacting with the DeepSeek API
 
@@ -117,22 +137,26 @@ load_dotenv()
 # Initialize the client, this time specifying DeepSeek's base address and key
 client = OpenAI(
     api_key=os.getenv("DEEPSEEK_API_KEY"),
-    base_url="https://api.deepseek.com/v1"  # Point the request to DeepSeek's server
+    base_url="https://api.deepseek.com"  # Point the request to DeepSeek's server
 )
 
 # The way to send the request is exactly the same as with OpenAI
 response = client.chat.completions.create(
-    model="deepseek-chat",  # Specify DeepSeek's model name
+    model="deepseek-flash",  # Specify DeepSeek's model name (again, confirm in the official docs)
     messages=[
         {"role": "system", "content": "You are a helpful assistant."},
         {"role": "user", "content": "What does the planet Pythora look like? Use your sci-fi imagination."}
     ],
-    stream=False
+    stream=False,
+    # Turn thinking mode off (see below); without this line the model thinks first by default
+    extra_body={"thinking": {"type": "disabled"}}
 )
 
 print(response.choices[0].message.content)
 
 ```
+
+One recent change deserves emphasis. DeepSeek's two old model names, `deepseek-chat` (ordinary chat) and `deepseek-reasoner` (deep reasoning), have been retired. There is now a single model (`deepseek-flash` for everyday use, `deepseek-v4-pro` for harder reasoning and coding), and whether it reasons is controlled per request by a **thinking switch**. The catch: **thinking mode is on by default**. If you merely swap the old model name for the new one and change nothing else, the model will deliberate before every answer — slower, and the reasoning tokens are billed too. That is why the example above adds `extra_body={"thinking": {"type": "disabled"}}`, which restores the behavior of the old `deepseek-chat`. Conversely, for math or programming problems, leaving thinking on (or enabling it explicitly) often buys noticeably better answers. While thinking, the model's chain of thought comes back in a separate `reasoning_content` field, alongside the final answer in `content`.
 
 *Note: Many API providers (such as Groq, Together AI, or local runners like Ollama) adopt this same OpenAI-compatible API standard. Learning the OpenAI SDK layout effectively gives you the tools to interact with dozens of different LLM providers by simply updating configurations.*
 
@@ -150,12 +174,12 @@ from openai import OpenAI
 load_dotenv()
 client = OpenAI(
     api_key=os.getenv("DEEPSEEK_API_KEY"),
-    base_url="https://api.deepseek.com/v1"
+    base_url="https://api.deepseek.com"
 )
 
 # Note the addition of stream=True here
 stream = client.chat.completions.create(
-    model="deepseek-chat",
+    model="deepseek-flash",
     messages=[{"role": "user", "content": "Write a limerick about Python programmers."}],
     stream=True  
 )
@@ -164,7 +188,8 @@ print("AI is composing a poem:\n")
 # The return value is an iterable object; we need to use a for loop to extract the text piece by piece
 for chunk in stream:
     # Extract one generated fragment at a time (could be one character or one word)
-    if chunk.choices[0].delta.content is not None:
+    # The final chunk carrying usage stats may have no choices; check first
+    if chunk.choices and chunk.choices[0].delta.content is not None:
         # Use end="" in print to ensure it doesn't add a newline each time
         print(chunk.choices[0].delta.content, end="", flush=True)
 
@@ -183,7 +208,7 @@ client = OpenAI()
 
 try:
     response = client.chat.completions.create(
-        model="gpt-4o",
+        model="gpt-6.2-sol",
         messages=[{"role": "user", "content": "Hello!"}]
     )
     print(response.choices[0].message.content)
@@ -215,7 +240,7 @@ from openai import OpenAI
 load_dotenv()
 client = OpenAI(
     api_key=os.getenv("DEEPSEEK_API_KEY"),
-    base_url="https://api.deepseek.com/v1"
+    base_url="https://api.deepseek.com"
 )
 
 print("Cloud think tank connected! (Type 'exit' to end the conversation)\n")
@@ -238,7 +263,7 @@ while True:
     # 4. Summon the AI with the complete memory list
     try:
         response = client.chat.completions.create(
-            model="deepseek-chat",
+            model="deepseek-flash",
             messages=dialogue_history  # This message includes all previous conversations!
         )
         
@@ -262,7 +287,111 @@ while True:
 
 As a conversation progresses, the message list grows indefinitely, leading to two major challenges:
 
-1. **Token Cost and Context Limits**: APIs charge based on the volume of data (measured in tokens) processed. Sending the entire history with every request is costly and slow. Furthermore, all models have a maximum context window limit (e.g., 128,000 tokens), beyond which the API will reject requests.
+1. **Token Cost and Context Limits**: APIs charge based on the volume of data (measured in tokens) processed. Sending the entire history with every request is costly and slow. Furthermore, all models have a maximum context window limit (mainstream models today run from a few hundred thousand to a million tokens; check each provider's model page for the exact figure), beyond which the API will reject requests.
 2. **Attention Dilution**: Extremely long conversation histories dilute the model's attention, causing it to overlook early system instructions or generate less coherent responses.
 
 To manage this, production applications implement **context window sliding** or **summarization** strategies: either keeping only the most recent N messages, or using an LLM to periodically summarize early segments of the conversation and prepend the summary as context.
+
+## Turning Answers into Data: Structured Outputs
+
+So far the model's answers have been free-form text — fine for humans, awkward for programs. If you want to feed an answer into downstream code, say extracting a name and birth year from a paragraph, prompting "please output JSON only" is unreliable; the model will occasionally add a sentence or two.
+
+**Structured Outputs** exist for exactly this: you define the shape you want with Pydantic, the model is constrained to answer in that shape, and the SDK parses it into a Python object for you:
+
+```python
+from pydantic import BaseModel
+from openai import OpenAI
+
+class Person(BaseModel):
+    name: str
+    birth_year: int
+
+client = OpenAI()
+response = client.responses.parse(
+    model="gpt-6.2-sol",
+    input="Ada Lovelace was born in London in 1815.",
+    text_format=Person,
+)
+person = response.output_parsed
+print(person.name, person.birth_year)  # Ada Lovelace 1815
+```
+
+Note that structured outputs guarantee the *shape*, not the *truth*: fields and types will be right, but whether the values are correct is still yours to validate.
+
+## Letting the Model Act: Tool Calling
+
+However learned the model is, it does not know today's weather and cannot query your database. **Tool calling** bridges that gap: you register your own functions with the model, and when it needs one, it replies not with an answer but with a request — "call this function with these arguments". Your program actually runs the function, sends the result back, and the model produces the final answer.
+
+```python
+import json
+from openai import OpenAI
+
+def get_weather(city: str) -> str:
+    # In a real app this would call a weather API
+    return f"{city} is sunny today, 25 degrees."
+
+tools = [{
+    "type": "function",
+    "name": "get_weather",
+    "description": "Look up today's weather for a city",
+    "parameters": {
+        "type": "object",
+        "properties": {"city": {"type": "string", "description": "City name"}},
+        "required": ["city"],
+        "additionalProperties": False,
+    },
+    "strict": True,
+}]
+
+client = OpenAI()
+messages = [{"role": "user", "content": "Is the weather in Beijing good for a run today?"}]
+response = client.responses.create(model="gpt-6.2-sol", input=messages, tools=tools)
+
+# The model may ask to call a tool, or may answer directly; walk its output items
+for item in response.output:
+    if item.type == "function_call":
+        args = json.loads(item.arguments)
+        result = get_weather(**args)
+        messages += response.output
+        messages.append({
+            "type": "function_call_output",
+            "call_id": item.call_id,
+            "output": result,
+        })
+        response = client.responses.create(model="gpt-6.2-sol", input=messages, tools=tools)
+
+print(response.output_text)
+```
+
+Remember the division of labor: **the model only decides what to call; your code always does the calling**. That is also why tool descriptions matter — the model reads them to judge whether to call and what arguments to pass. Chat Completions supports tool calling too, with slightly different field placement, and so does DeepSeek's compatible interface.
+
+## Another Cloud Sage: Anthropic Claude
+
+Besides OpenAI and DeepSeek, Anthropic's Claude is among the strongest models today. Its API does not follow the OpenAI-compatible format; it has its own **Messages API**, which makes a good contrast for seeing where providers differ:
+
+```bash
+pip install anthropic
+```
+
+```python
+import os
+from dotenv import load_dotenv
+from anthropic import Anthropic
+
+load_dotenv()
+client = Anthropic()  # reads ANTHROPIC_API_KEY from the environment
+
+message = client.messages.create(
+    model="claude-sonnet-5-5",  # model names change fast; check the official models page
+    max_tokens=1024,  # required: the maximum tokens to generate
+    system="You are a Python master who speaks in the style of a martial-arts novel.",
+    messages=[
+        {"role": "user", "content": "Explain in one sentence what a list is in Python?"}
+    ],
+)
+print(message.content[0].text)
+```
+
+Three differences from the OpenAI style are worth remembering. First, the system prompt is not a message inside the `messages` list but a top-level `system` parameter. Second, `max_tokens` is required — omit it and the request fails. Third, the reply is not a single string but a **list of content blocks** (`message.content`); text blocks and tool-use blocks all live there, so you pick out the block you need. Streaming, tool calling, and structured outputs all exist on Claude as well; the concepts carry over from this chapter, and the details are in the official docs.
+
+With that, the basic spells for summoning a cloud sage are complete: pick a provider, guard your key, maintain context with a message list, and when needed have the model answer in a fixed shape or reach out and call your functions. What remains is wiring your imagination to that brain in the cloud.
