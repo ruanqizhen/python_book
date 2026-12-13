@@ -21,6 +21,22 @@ if __name__ == "__main__":
 
 In this code, `worker_function` accepts a `number` argument and runs in a separate child process. The line `p = Process(target=worker_function, args=(1,))` instantiates a process object, setting its target function to `worker_function` and passing `(1,)` as arguments. Calling `p.start()` spawns the child process and begins execution, while `p.join()` blocks the parent main process until the child process finishes execution.
 
+### Start Methods and the __main__ Guard
+
+How a child process is created matters. Python has three start methods:
+
+- **fork**: copies the parent process's memory; the child starts with all of the parent's state. Unix only, formerly the Linux default. If the parent has multiple threads, only the forking thread survives in the child, and lock states can be inconsistent — a source of subtle bugs.
+- **spawn**: starts a fresh Python interpreter, re-imports the main module, then runs the target function. The default on Windows and macOS.
+- **forkserver**: starts a clean server process first, then forks each child from it — avoiding the multithreaded-fork problems while starting faster than spawn. Since Python 3.14 it is the default on Unix (except macOS).
+
+Spawn and forkserver share a consequence: the child re-imports the main module. If process-creation code sits at module top level unguarded, importing it in the child runs it again, creating yet more processes — at best a `RuntimeError` about bootstrapping, at worst recursive explosion. That is why every example in this chapter puts startup code under `if __name__ == "__main__":`. This is the first rule of multiprocessing, and it is non-negotiable on Windows.
+
+A second consequence is how data travels: the target function and its arguments are pickled and sent to the child. Hence:
+
+- the target must be a module-level function — lambdas, closures, and nested functions cannot be targets, because pickle cannot find them;
+- arguments and return values must be picklable — file handles, locks, and database connections cannot cross;
+- under spawn/forkserver the child does not inherit the parent's memory state; globals it sees are the freshly imported initial values. Do not pass data through globals; use the pipes and queues below.
+
 
 ## Process Pool
 
@@ -28,7 +44,7 @@ Spawning and context-switching processes incurs higher operating system overhead
 
 ### Creating a Pool
 
-When initializing a process pool, you can specify the number of worker processes to maintain. If omitted, the pool defaults to using the number of available CPU cores on your system.
+When initializing a process pool, you can specify the number of worker processes to maintain. If omitted, the default comes from `os.process_cpu_count()` (Python 3.13+), which reports the CPUs actually available to this process, taking container (Docker/Kubernetes) CPU quotas and affinity into account rather than simply counting the machine's cores. In a container this matters: on a 72-core machine where your quota is 4 cores, spawning 72 processes only makes them fight each other.
 
 ```python
 from multiprocessing import Pool
@@ -74,6 +90,23 @@ Alternatively, calling `terminate()` immediately stops all worker processes, abo
 In a process pool, each process runs in its own isolated memory space. They do not share variables or memory state, avoiding the synchronization bugs common in multithreaded code. If a worker process raises an exception, that error is propagated back to the main process when retrieving the results; therefore, you should always handle exceptions when working with a process pool.
 
 
+### The Modern Entry Point: ProcessPoolExecutor
+
+As with thread pools, the entry point used in real projects is usually `concurrent.futures.ProcessPoolExecutor`. Its interface is identical to `ThreadPoolExecutor` — swap the class name to switch between threads, processes, and subinterpreters — and task exceptions come back through `Future.result()`:
+
+```python
+from concurrent.futures import ProcessPoolExecutor
+
+def square(x):
+    return x * x
+
+if __name__ == "__main__":
+    with ProcessPoolExecutor() as pool:
+        print(list(pool.map(square, [1, 2, 3, 4])))   # Output: [1, 4, 9, 16]
+```
+
+Prefer `ProcessPoolExecutor` in new code; `multiprocessing.Pool` still works and is worth knowing for reading older code.
+
 ## Data Communication
 
 Because each process has an isolated memory space, processes cannot share variables directly. To pass data between processes, use the communication utilities provided by the `multiprocessing` module.
@@ -89,11 +122,12 @@ def worker(conn):
     conn.send("Data sent by the worker process")
     conn.close()
 
-parent_conn, child_conn = Pipe()
-p = Process(target=worker, args=(child_conn,))
-p.start()
-print(parent_conn.recv())  # Output: "Data sent by the worker process"
-p.join()
+if __name__ == "__main__":
+    parent_conn, child_conn = Pipe()
+    p = Process(target=worker, args=(child_conn,))
+    p.start()
+    print(parent_conn.recv())  # Output: "Data sent by the worker process"
+    p.join()
 ```
 
 `Pipe()` returns a tuple containing two connection objects representing the two endpoints of the pipe. In this code, the parent process uses `parent_conn` to read data, while the child process writes to `child_conn`.
@@ -110,11 +144,12 @@ from multiprocessing import Process, Queue
 def worker(q):
     q.put("Data sent by the worker process")
 
-q = Queue()
-p = Process(target=worker, args=(q,))
-p.start()
-print(q.get())  # Output: "Data sent by the worker process"
-p.join()
+if __name__ == "__main__":
+    q = Queue()
+    p = Process(target=worker, args=(q,))
+    p.start()
+    print(q.get())  # Output: "Data sent by the worker process"
+    p.join()
 ```
 
 Queues are ideal for producer-consumer architectures. For example, some processes can read telemetry from hardware interfaces and push it to a queue, while consumer processes pull from the queue to plot charts or write logs.
@@ -131,13 +166,14 @@ def worker(val, arr):
     for i in range(len(arr)):
         arr[i] = -arr[i]
 
-val = Value('i', 0)                # 'i' represents integer
-arr = Array('d', [1.0, 2.0, 3.0])  # 'd' represents double-precision float
-p = Process(target=worker, args=(val, arr))
-p.start()
-p.join()
-print(val.value)   # Output: 100
-print(arr[:])      # Output: [-1.0, -2.0, -3.0]
+if __name__ == "__main__":
+    val = Value('i', 0)                # 'i' represents integer
+    arr = Array('d', [1.0, 2.0, 3.0])  # 'd' represents double-precision float
+    p = Process(target=worker, args=(val, arr))
+    p.start()
+    p.join()
+    print(val.value)   # Output: 100
+    print(arr[:])      # Output: [-1.0, -2.0, -3.0]
 ```
 
 ### Manager
@@ -151,16 +187,17 @@ def worker(l, d):
     l[1] = 100
     d["b"] = "Updated"
 
-with Manager() as manager:
-    l = manager.list([1, 2, 3])
-    d = manager.dict({"a": "Initial", "b": "Original"})
+if __name__ == "__main__":
+    with Manager() as manager:
+        l = manager.list([1, 2, 3])
+        d = manager.dict({"a": "Initial", "b": "Original"})
 
-    p = Process(target=worker, args=(l, d))
-    p.start()
-    p.join()
+        p = Process(target=worker, args=(l, d))
+        p.start()
+        p.join()
 
-    print(l)  # Output: [1, 100, 3]
-    print(d)  # Output: {'a': 'Initial', 'b': 'Updated'}
+        print(l)  # Output: [1, 100, 3]
+        print(d)  # Output: {'a': 'Initial', 'b': 'Updated'}
 ```
 
 Note that using shared objects like `Value` or `Array` can still lead to race conditions. To guarantee consistency when mutating shared memory, protect the operations using lock primitives.
@@ -205,7 +242,8 @@ def worker(sem):
         # critical section of code
         pass
 
-sem = Semaphore(2)  # Only 2 processes allowed at a time
+if __name__ == "__main__":
+    sem = Semaphore(2)  # Only 2 processes allowed at a time
 ```
 
 ### Condition Variable
@@ -221,7 +259,8 @@ def worker(cond):
         cond.wait()
         # continue processing
 
-cond = Condition()
+if __name__ == "__main__":
+    cond = Condition()
 ```
 
 ### Event
@@ -235,7 +274,8 @@ def wait_for_event(e):
     e.wait()
     # code to execute after event is set
 
-event = Event()
+if __name__ == "__main__":
+    event = Event()
 ```
 
 ## Demonstration
@@ -280,12 +320,12 @@ def main():
         (start_num + i * step, min(start_num + (i + 1) * step, end_num)) for i in range(num_processes)
     ]
 
-    start_time = time.time()
+    start_time = time.perf_counter()
 
     with Pool(processes=num_processes) as pool:
         pool.starmap(process_range, chunks)
 
-    end_time = time.time()
+    end_time = time.perf_counter()
     print(f"Execution time: {end_time - start_time:.6f} seconds")
 
 

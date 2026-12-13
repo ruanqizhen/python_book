@@ -21,6 +21,26 @@ if __name__ == "__main__":
 
 在上面的示例中，我们定义了一个名为 worker_function 的函数，该函数接受一个参数 number 并打印一个关于工作的消息。这个函数将在子进程中运行。 `p = Process(target=worker_function, args=(1,))` 这一行创建了一个新的进程对象。通过 target 参数，我们告诉它要运行的函数是 worker_function，并为这个函数提供了参数(1,)。 `p.start()` 告诉进程开始执行。此时，一个新的子进程将被创建并开始运行。join()方法会阻塞主进程，直到子进程执行完毕。这确保主进程不会在子进程完成之前结束。
 
+这确保主进程不会在子进程完成之前结束。
+
+### 启动方式与 __main__ 守卫
+
+子进程是怎么被创建出来的，Python 有三种启动方式，理解它们是写对多进程程序的前提：
+
+- **fork**：直接复制父进程的内存。子进程一出生就拥有父进程的全部状态。只在 Unix 上可用，曾经是 Linux 的默认方式；但如果父进程里有多个线程，fork 之后子进程只保留调用 fork 的那个线程，锁等状态可能不一致，容易出隐蔽的问题。
+- **spawn**：启动一个全新的 Python 解释器，重新导入主模块，再运行目标函数。Windows 和 macOS 的默认方式。
+- **forkserver**：先启动一个干净的服务器进程，之后每个子进程都从它 fork 出来，既避开了多线程 fork 的问题，启动又比 spawn 快。Python 3.14 起，它成为 Unix（macOS 除外）上的默认方式。
+
+spawn 和 forkserver 有一个共同的后果：子进程会重新导入主模块。如果创建进程的代码写在模块顶层、不加保护，子进程导入时就会再执行一遍，又创建一批子进程，轻则报错（RuntimeError: An attempt has been made to start a new process before the current process has finished its bootstrapping phase），重则递归爆炸。所以本章所有示例都把启动代码放在 `if __name__ == "__main__":` 守卫里面，这是多进程编程的第一条纪律，在 Windows 上尤其不能省。
+
+另一个后果是数据传递的方式：目标函数和参数要经过 pickle 序列化才能送到子进程。由此带来几条约束：
+
+- target 必须是模块顶层定义的函数，lambda、闭包、嵌套函数都不能作 target（pickle 找不到它们）；
+- 参数和返回值也必须能被 pickle，文件句柄、锁、数据库连接这类对象传不过去；
+- 子进程不继承父进程的内存状态（spawn/forkserver 下），父进程里改好的全局变量，子进程看到的是重新导入后的初始值，不要指望靠全局变量传数据，要用下面介绍的管道、队列等工具。
+
+
+
 
 ## 进程池
 
@@ -28,7 +48,7 @@ if __name__ == "__main__":
 
 ### 创建
 
-创建进程池时，可以指定要使用的进程数量。如果不指定，那么进程池默认使用系统上可用的所有核心。
+创建进程池时，可以指定要使用的进程数量。如果不指定，进程池默认使用的进程数由 os.process_cpu_count()（Python 3.13 起）决定：它返回当前进程实际可用的 CPU 数，会考虑容器（Docker/Kubernetes）的 CPU 配额和亲和性设置，而不是简单地数机器有几个核。在容器里这一点很重要——机器有 72 个核、但你的容器只分到 4 个核的配额时，按 72 开进程只会互相争抢。
 
 ```python
 from multiprocessing import Pool
@@ -74,6 +94,23 @@ pool.join()  # 等待所有进程完成
 使用进程池中的进程时，每个进程都运行在其自己的内存空间中。这意味着它们之间不会共享状态或变量，这可以避免许多多线程编程中的并发问题。如果进程池中的任何任务引发异常，该异常将被传播到主进程，因此建议在使用进程池时进行适当的异常处理。
 
 
+### 现代入口：ProcessPoolExecutor
+
+和线程池一样，实际项目里更常用的入口是 concurrent.futures.ProcessPoolExecutor。它的接口与 ThreadPoolExecutor 完全一致，换个类名就能在线程、进程、子解释器之间切换，任务的异常也会通过 Future.result() 传回主进程：
+
+```python
+from concurrent.futures import ProcessPoolExecutor
+
+def square(x):
+    return x * x
+
+if __name__ == "__main__":
+    with ProcessPoolExecutor() as pool:
+        print(list(pool.map(square, [1, 2, 3, 4])))   # 输出 [1, 4, 9, 16]
+```
+
+新代码建议优先用 ProcessPoolExecutor；multiprocessing.Pool 仍然可用，了解它有助于看懂老代码。
+
 ## 数据通信
 
 每个进程都有自己独立的内存空间，所以一个进程不能直接去另一个进程里的变量中读取数据。在不同的进程间传递数据和通信，需要利用 multiprocessing 提供的一些工具。
@@ -89,11 +126,12 @@ def worker(conn):
     conn.send("工作进程发送的数据")
     conn.close()
 
-parent_conn, child_conn = Pipe()
-p = Process(target=worker, args=(child_conn,))
-p.start()
-print(parent_conn.recv())  # 输出: "工作进程发送的数据"
-p.join()
+if __name__ == "__main__":
+    parent_conn, child_conn = Pipe()
+    p = Process(target=worker, args=(child_conn,))
+    p.start()
+    print(parent_conn.recv())  # 输出: "工作进程发送的数据"
+    p.join()
 ```
 
 Pipe()函数返回一个包含两个连接对象的元组：parent_conn 和 child_conn。这两个连接对象代表管道的两端。在这个例子中，主进程将使用 parent_conn 来接收消息，而工作进程将使用 child_conn 来发送消息。
@@ -110,11 +148,12 @@ from multiprocessing import Process, Queue
 def worker(q):
     q.put("工作进程发送的数据")
 
-q = Queue()
-p = Process(target=worker, args=(q,))
-p.start()
-print(q.get())  # 输出: "工作进程发送的数据"
-p.join()
+if __name__ == "__main__":
+    q = Queue()
+    p = Process(target=worker, args=(q,))
+    p.start()
+    print(q.get())  # 输出: "工作进程发送的数据"
+    p.join()
 ```
 
 队列非常适合应用与多生产者和多消费者的场景。比如，一些进程负责生产数据：读取一个被测试设备的电压，信号波形等数据；另外几个进程负责消费数据：把数据显示到用户界面，存盘等。
@@ -131,13 +170,14 @@ def worker(val, arr):
     for i in range(len(arr)):
         arr[i] = -arr[i]
 
-val = Value('i', 0)                # 'i' 表示整数
-arr = Array('d', [1.0, 2.0, 3.0])  # 'd' 表示双精度浮点数
-p = Process(target=worker, args=(val, arr))
-p.start()
-p.join()
-print(val.value)   # 输出: 100
-print(arr[:])      # 输出: [-1.0, -2.0, -3.0]
+if __name__ == "__main__":
+    val = Value('i', 0)                # 'i' 表示整数
+    arr = Array('d', [1.0, 2.0, 3.0])  # 'd' 表示双精度浮点数
+    p = Process(target=worker, args=(val, arr))
+    p.start()
+    p.join()
+    print(val.value)   # 输出: 100
+    print(arr[:])      # 输出: [-1.0, -2.0, -3.0]
 ```
 
 ### 管理器
@@ -151,16 +191,17 @@ def worker(l, d):
     l[1] = 100
     d["b"] = "Updated"
 
-with Manager() as manager:
-    l = manager.list([1, 2, 3])
-    d = manager.dict({"a": "Initial", "b": "Original"})
+if __name__ == "__main__":
+    with Manager() as manager:
+        l = manager.list([1, 2, 3])
+        d = manager.dict({"a": "Initial", "b": "Original"})
 
-    p = Process(target=worker, args=(l, d))
-    p.start()
-    p.join()
+        p = Process(target=worker, args=(l, d))
+        p.start()
+        p.join()
 
-    print(l)  # 输出: [1, 100, 3]
-    print(d)  # 输出: {'a': 'Initial', 'b': 'Updated'}
+        print(l)  # 输出: [1, 100, 3]
+        print(d)  # 输出: {'a': 'Initial', 'b': 'Updated'}
 ```
 
 尽管使用共享对象（如Value或Array）进行进程间通信可能更直接，但它也可能带来竞态条件和数据不一致性的问题。为确保数据的一致性，可能需要使用同步机制，如互斥锁。
@@ -202,7 +243,8 @@ def worker(sem):
         # critical section of code
         pass
 
-sem = Semaphore(2)  # Only 2 processes allowed at a time
+if __name__ == "__main__":
+    sem = Semaphore(2)  # Only 2 processes allowed at a time
 ```
 
 ### 条件变量
@@ -218,7 +260,8 @@ def worker(cond):
         cond.wait()
         # continue processing
 
-cond = Condition()
+if __name__ == "__main__":
+    cond = Condition()
 ```
 
 ### 事件
@@ -232,7 +275,8 @@ def wait_for_event(e):
     e.wait()
     # code to execute after event is set
 
-event = Event()
+if __name__ == "__main__":
+    event = Event()
 ```
 
 ## 演示
@@ -277,12 +321,12 @@ def main():
         (start_num + i * step, min(start_num + (i + 1) * step, end_num)) for i in range(num_processes)
     ]
 
-    start_time = time.time()
+    start_time = time.perf_counter()
 
     with Pool(processes=num_processes) as pool:
         pool.starmap(process_range, chunks)
 
-    end_time = time.time()
+    end_time = time.perf_counter()
     print(f"程序运行时间: {end_time - start_time:.6f} 秒")
 
 

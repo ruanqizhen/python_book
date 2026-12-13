@@ -12,9 +12,9 @@ Simply put, an application consists of at least one process, and a process conta
 
 The simple programs we have written so far have all run within a single process and a single thread. In this section, we will explore how to work with multiple threads.
 
-Multithreading in Python has historically been a point of confusion. While threads can execute in parallel across different CPU cores in many languages, standard Python (CPython) restricts this: Python threads cannot achieve true multi-CPU parallel execution. 
+Multithreading in Python has historically been a point of confusion. While threads can execute in parallel across different CPU cores in many languages, on the default CPython build — the one with the Global Interpreter Lock (GIL) — only one thread can execute Python bytecode at a time, so Python threads cannot achieve true multi-CPU parallel execution.
 
-We will explore the technical reasons for this (specifically, the Global Interpreter Lock) below. Fortunately, while multithreading cannot speed up CPU-bound calculations in Python, it can still run I/O operations in parallel (such as querying databases, fetching web pages, or reading files concurrently). Historically, Python developers relied on multithreading to handle concurrent I/O; today, however, [asynchronous I/O](asyncio) offers a much more efficient alternative for these tasks.
+We will explore the technical reasons for this below. Fortunately, while multithreading cannot speed up CPU-bound calculations on the default build, it can still run I/O operations in parallel (such as querying databases, fetching web pages, or reading files concurrently). Historically, Python developers relied on multithreading to handle concurrent I/O; today [asynchronous I/O](asyncio) is often more lightweight for pure I/O concurrency, while threads remain common for calling C extensions that release the GIL and for working with synchronous code. And since Python 3.13 there is a free-threaded (no-GIL) build, officially supported from 3.14, which is changing the picture for parallel computation — also covered at the end of this chapter.
 
 Nevertheless, multithreading, as a very important concept in programming languages, is still worth studying in depth.
 
@@ -45,7 +45,7 @@ thread.join()
 
 ### Thread Naming and Identification
 
-You can assign a custom name to a thread using the `name` parameter during instantiation, and retrieve it using the thread's `name` property. Each thread is also assigned a unique integer identifier by the operating system, which can be accessed using `threading.get_ident()` within the thread, or via the `ident` attribute of the thread object.
+You can assign a custom name to a thread using the `name` parameter during instantiation, and retrieve it using the thread's `name` property. Each thread also has an identifier, accessible using `threading.get_ident()` within the thread, or via the `ident` attribute of the thread object. Note that it is only unique while the thread is alive; after a thread exits, its identifier may be reused by a new thread, so do not store it as a permanent ID.
 
 ```python
 import threading
@@ -128,11 +128,13 @@ Here, `display_data` reads `local_data.value`. In the `worker` function, each th
 
 Because the main thread never assigned a value to `local_data.value`, attempting to access it from the main thread raises an `AttributeError`.
 
+Thread-local data gives each thread its own copy. In asynchronous code, however, many tasks run on the same thread, and `threading.local()` cannot tell them apart. Use the `contextvars` module instead: it provides per-context variables, and each `asyncio` task has its own context. Request IDs and logging context are typically propagated this way today.
+
 ### Daemon Threads
 
-A **daemon thread** runs in the background. Unlike regular (non-daemon) threads, which keep the Python process alive until they finish, daemon threads do not prevent the main program from exiting. When all non-daemon threads have finished executing, the Python program terminates, automatically killing any active daemon threads.
+A **daemon thread** runs in the background. Its defining property: daemon threads do not prevent the interpreter from exiting. Once only daemon threads remain, the interpreter terminates the process and daemon threads are killed abruptly — their `finally` blocks are not guaranteed to run and resources are not guaranteed to be released cleanly. Regular (non-daemon) threads, by contrast, keep the process alive until they finish.
 
-Daemon threads are ideal for background utility tasks like log collection, system monitoring, or cache cleanup. By default, any thread created inside a daemon thread inherits the daemon status of its parent.
+Daemon threads are suitable for background tasks that can be dropped at any moment, like monitoring, heartbeats, or log forwarding. Precisely because cleanup is not guaranteed, never do must-finish work (such as writing an archive file) in a daemon thread. By default, any thread created inside a daemon thread inherits the daemon status of its parent.
 
 You can configure a thread as a daemon by passing `daemon=True` to the constructor or by modifying its `daemon` property before calling `start()`.
 
@@ -244,7 +246,7 @@ thread2.join()
 print(f"Final shared resource value: {shared_resource}")
 ```
 
-In this code, two threads concurrently increment a global counter 100,000 times. You would expect the final count to be exactly 200,000, but running this script yields a non-deterministic total (typically around 170,000).
+In this code, two threads concurrently increment a global counter 100,000 times. You would expect the final count to be exactly 200,000, but the program has a race condition and the result is not guaranteed. On older Python versions and some machines the total often came out well below 200,000 (around 170,000); on modern CPython, thanks to the thread-switch interval and bytecode specialization, `shared_resource += 1` is rarely interrupted between read and write, and you may well get exactly 200,000 several runs in a row. Getting the right answer does not mean there is no race — a race means the result depends on timing, and it only shows up when the timing is unlucky. To see it fail, increase the loop count and thread count, or run it on the free-threaded build, where threads truly execute simultaneously. Either way, the locked version below is the correct code.
 
 This error is caused by a race condition. The increment operation (`shared_resource += 1`) is not atomic; under the hood, Python reads the value, adds one, and writes it back. If both threads read the value simultaneously (e.g., both read `3`), both compute `4`, and both write `4` back, one increment is lost.
 
@@ -420,6 +422,34 @@ consumer.join()
 
 The consumer thread calls `condition.wait()`, which atomically releases the lock and blocks the thread. When the producer appends an item and calls `condition.notify()`, the event loop wakes up the consumer. The consumer then re-acquires the lock and safely processes the data.
 
+### Producer-Consumer with queue.Queue
+
+The hand-written condition-variable version above exists to explain the mechanism. In real code, producer-consumer patterns are almost never assembled by hand: the standard library's `queue.Queue` already encapsulates the lock, the condition variable, waiting, and wake-ups, and it is thread-safe. Producers `put()`, consumers `get()`; `get()` blocks while the queue is empty and `put()` blocks while a bounded queue is full:
+
+```python
+import queue
+import threading
+
+q = queue.Queue(maxsize=10)
+
+def producer():
+    for i in range(5):
+        q.put(f"item{i}")
+    q.put(None)   # None tells the consumer to stop
+
+def consumer():
+    while (item := q.get()) is not None:
+        print(f"Consumed {item}")
+        q.task_done()
+
+t1 = threading.Thread(target=producer)
+t2 = threading.Thread(target=consumer)
+t1.start(); t2.start()
+t1.join(); t2.join()
+```
+
+Rule of thumb: if data can be handed over through `queue.Queue`, do not share a list plus a condition variable. Hand-written synchronization is only worth it for scenarios a queue cannot express.
+
 ### Event
 
 An **event** (`Event`) is a simple communication mechanism where one thread signals a state change and other threads wait for that signal. An event object manages an internal boolean flag:
@@ -461,6 +491,27 @@ print("Main program ended")
 ```
 
 Here, `waiter_thread` blocks at `event.wait()`. Once `trigger_thread` completes its work and calls `event.set()`, the flag becomes true, allowing the waiter thread to resume instantly.
+
+## Thread Pools: The Modern Entry Point
+
+Real projects rarely juggle raw `Thread` objects and `join()` calls. The usual entry point is `concurrent.futures.ThreadPoolExecutor`: it maintains a pool of worker threads, you submit tasks, and each submission returns a `Future`; call `future.result()` to get the value (exceptions raised in the task re-raise there). It is ideal for running a batch of I/O operations concurrently:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+
+def fetch(url):
+    ...   # a synchronous network request; the GIL is released while waiting
+    return url
+
+urls = ["https://example.com/a", "https://example.com/b"]
+
+with ThreadPoolExecutor(max_workers=8) as pool:
+    # map preserves input order
+    for result in pool.map(fetch, urls):
+        print(result)
+```
+
+Leaving the `with` block waits for all tasks to finish before shutting the pool down. For I/O-bound work `max_workers` can far exceed the CPU count; for CPU-bound work on the default GIL build, more threads do not help — that is a job for multiprocessing (or the free-threaded build).
 
 ## Deadlock
 
@@ -569,7 +620,7 @@ def threaded_prime_factors(start, end):
         prime_factors(i)
 
 def main():
-    start_time = time.time()
+    start_time = time.perf_counter()
 
     num_threads = 72
     numbers = range(1000000000, 1000010000)
@@ -592,17 +643,47 @@ def main():
     for t in threads:
         t.join()
 
-    end_time = time.time()
+    end_time = time.perf_counter()
     print(f"Execution time: {end_time - start_time:.6f} seconds")
 
 if __name__ == "__main__":
     main()
 ```
 
-Running the multithreaded version took 19.9 seconds. Despite spawning 72 threads, there is virtually no performance improvement.
+Running the multithreaded version took 19.9 seconds. Despite spawning 72 threads, there is virtually no performance improvement. Note that this conclusion holds only for the default GIL build; run the same program on the free-threaded build described below and the 72 threads really do spread across cores — the conclusion reverses.
 
-This limitation is due to Python's **Global Interpreter Lock (GIL)**. In CPython (the standard Python implementation), the interpreter is not thread-safe. To protect the integrity of internal objects, the GIL ensures that **only one thread can execute Python bytecode at a time**.
+This limitation is due to Python's **Global Interpreter Lock (GIL)**. CPython compiles source code to bytecode and executes it in a virtual machine; on the default build, a thread must hold the GIL to execute Python bytecode. This protects the interpreter's internal data structures, but it means **only one thread can execute Python code at a time**. (Threads release the GIL while waiting for I/O or inside C extensions that explicitly release it, so I/O concurrency and parallel computation inside libraries like NumPy are unaffected.)
 
-Because of the GIL, multithreading cannot speed up CPU-bound calculations in Python. It remains useful for concurrent I/O operations (where threads release the GIL while waiting for network packets or disk data). However, for I/O concurrency, `asyncio` is generally preferred over raw threads today.
+Because of the GIL, on the default build multithreading cannot speed up CPU-bound calculations. It remains useful for concurrent I/O operations, though for pure I/O concurrency `asyncio` is generally more lightweight today.
 
-To utilize multiple CPU cores for parallel calculations in Python, you must bypass the GIL by using [multiprocessing](multiprocess).
+To utilize multiple CPU cores, the traditional answer is [multiprocessing](multiprocess). There are now two more options.
+
+### The free-threaded build: Python without the GIL
+
+Python 3.13 introduced a free-threaded build, officially supported from 3.14, with a stable ABI from 3.15. It is a separate build (installers usually carry a `t` suffix, e.g. `python3.14t`); the default build still has the GIL, so you have to choose it deliberately. On the free-threaded build the GIL is removed and threads truly execute Python code in parallel across cores — the prime-factorization experiment above reverses its conclusion.
+
+You can check whether the current interpreter has a GIL:
+
+```python
+import sys
+print(sys._is_gil_enabled())   # True: GIL build; False: free-threaded
+```
+
+The costs deserve equal billing. Single-threaded performance still takes a hit, so purely single-threaded programs may run somewhat slower than on the default build. C extensions must be rebuilt and declare free-threading support; importing one that has not been adapted may cause the interpreter to re-enable the GIL automatically, silently returning you to single-threaded execution. And most easily overlooked: races that the GIL used to mask by luck — like the counter example at the start of this chapter — will now actually and frequently manifest. Shared data must be protected with locks or passed through queues; the GIL no longer covers for you.
+
+### Subinterpreters: many interpreters in one process
+
+Another option is subinterpreters. Since Python 3.14, the standard library provides `concurrent.interpreters` (PEP 734): multiple isolated interpreters in one process, each with its own GIL, so Python code runs truly in parallel without the startup and communication overhead of separate processes. With `concurrent.futures.InterpreterPoolExecutor`, the interface is the same as the thread and process pools:
+
+```python
+from concurrent.futures import InterpreterPoolExecutor
+
+def square(x):
+    return x * x
+
+if __name__ == "__main__":
+    with InterpreterPoolExecutor() as pool:
+        print(list(pool.map(square, range(5))))
+```
+
+Subinterpreters do not share ordinary Python objects; functions and data passed to them are serialized, much like multiprocessing. They suit pure-Python computation that wants parallelism without process overhead; ecosystem support is still maturing, so compare them against multiprocessing and the free-threaded build when choosing.
