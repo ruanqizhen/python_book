@@ -1,6 +1,6 @@
 # Stack and Queue
 
-Stacks and queues are two fundamental data structures that are often discussed together. Typically implemented using linked lists, they serve as excellent practical applications of list-based structures.
+Stacks and queues are two fundamental data structures that are often discussed together. They are logical concepts; either can be implemented with an array or with a linked list. In everyday Python code, **a stack is usually just a `list`** (`append` to push, `pop` to pop, both amortized $O(1)$), while **a queue is usually a `collections.deque`** (introduced later in this chapter). The reason is that removing from the head of a list shifts every remaining element, an $O(n)$ operation that makes lists unsuitable as queues; a stack only touches the tail, where a list is exactly right.
 
 ## Basic Concepts
 
@@ -24,9 +24,9 @@ A queue also has three similar basic operations:
 
 ### Deque
 
-A **deque** (short for double-ended queue) combines the properties of both a stack and a queue. Elements can be added to or removed from both the front and the back of a deque. By restricting operations to one end, a deque can easily emulate a stack or a queue. In practice, deques or doubly linked lists are frequently used in place of basic stacks and queues.
+A **deque** (short for double-ended queue) combines the properties of both a stack and a queue. Elements can be added to or removed from both the front and the back of a deque. By restricting operations to one end, a deque can easily emulate a stack or a queue.
 
-When implemented using a doubly linked list, a deque restricts insertions and deletions to the head and tail. Consequently, these operations achieve a time complexity of $O(1)$.
+Logically, a deque can be pictured as a doubly linked list where insertions and deletions are restricted to the two ends, so operations at either end are $O(1)$. That is only the logical model, though; Python's actual implementation is not a plain doubly linked list, as the next paragraph explains.
 
 Python provides a built-in double-ended queue implementation through the `deque` class in the `collections` module. Written in C, it balances performance and memory efficiency by utilizing a doubly linked list of fixed-length array blocks. This hybrid architecture ensures that adding or removing elements at either end is extremely fast ($O(1)$), though random access to elements in the middle remains slow ($O(n)$). The basic operations of `deque` are:
 * Right-side append `append()`: Add an element to the right end.
@@ -144,7 +144,7 @@ test_string = "{[]}"
 print(isValid(test_string))  # Should return True
 ```
 
-In the code above, we use the `bracket_map` dictionary to store pairs, allowing us to quickly check whether a closing bracket matches the opening bracket at the top of the stack.
+In the code above, we use the `bracket_map` dictionary to store pairs, allowing us to quickly check whether a closing bracket matches the opening bracket at the top of the stack. Note that this implementation relies on the problem's premise: the input string contains **only** the six bracket characters. Any character not in `bracket_map` is treated as an opening bracket and pushed, so stray letters or other characters in the input would produce wrong results.
 
 ### Implementing a Min Stack
 
@@ -161,15 +161,14 @@ Our operations are structured as follows:
 * **Pop**: Pop the value from the main stack. If this value equals the top of the min stack, pop it from the min stack as well.
 * **Get Minimum**: Retrieve the top value of the min stack.
 
-The implementation code is as follows:
+The implementation code is as follows. (Note: the original problem guarantees that `pop`, `top`, and `getMin` are only called on a non-empty stack, and this implementation relies on that premise—calling them on an empty stack raises `IndexError`. Production code should check for emptiness first.)
 
 ```python
-from collections import deque
-
 class MinStack:
     def __init__(self):
-        self.stack = deque()      # Main stack
-        self.min_stack = deque()  # Auxiliary stack, the top is always the current minimum in the main stack
+        # A stack only touches its tail, so a plain list suffices; no deque needed
+        self.stack = []      # Main stack
+        self.min_stack = []  # Auxiliary stack, the top is always the current minimum in the main stack
 
     def push(self, x: int) -> None:
         self.stack.append(x)

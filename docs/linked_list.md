@@ -102,7 +102,7 @@ LinkedList 类用于表示整个链表。它包含一个属性 head，指向链�
 
 从上面的示例实现可以看出，如果只是在链表头部插入节点（或已知前驱节点的情况下插入），时间复杂度是 $O(1)$。但对于上述代码中的 append 方法，由于需要遍历整个链表找到尾部，其时间复杂度实际上是 $O(n)$。
 
-上面的链表中，删除节点的时间复杂度是 $O(n)$，因为只有找到当前节点的上一个节点之后才能删除。如果有一个函数，是删除下一个节点，那就不需要遍历整个链表了，时间复杂度可以降低到 $O(1)$。或者，如果是在双向链表中，删除节点的时间复杂度也可以是 $O(1)$。
+上面的链表中，删除节点的时间复杂度是 $O(n)$，因为只有找到当前节点的上一个节点之后才能删除。如果有一个函数，是删除下一个节点，那就不需要遍历整个链表了，时间复杂度可以降低到 $O(1)$。或者，如果是在双向链表中、并且已经拿到了要删除的节点本身（不需要先查找），删除的时间复杂度也可以是 $O(1)$——因为节点自己就记录了前驱和后继，可以直接摘除。下一节的双向链表实现正是这样做的。
 
 
 
@@ -145,21 +145,18 @@ class DoublyLinkedList:
             self.head.prev = new_node
         self.head = new_node
 
-    # 删除一个节点
+    # 删除一个节点（已持有节点引用时是 O(1)：直接用 prev/next 摘除，不需要遍历查找）
     def delete(self, node):
-        cur_node = self.head
-        while cur_node:
-            if cur_node == node:
-                # 删除头部节点
-                if cur_node.prev:
-                    cur_node.prev.next = cur_node.next
-                else:
-                    self.head = cur_node.next
-                # 删除尾部节点
-                if cur_node.next:
-                    cur_node.next.prev = cur_node.prev
-                return  # 节点已删除，退出循环
-            cur_node = cur_node.next
+        if node is None:
+            return
+        # 让前驱绕过 node；node 是头节点时则更新 head
+        if node.prev:
+            node.prev.next = node.next
+        else:
+            self.head = node.next
+        # 让后继的 prev 指向 node 的前驱
+        if node.next:
+            node.next.prev = node.prev
 
     # 打印链表
     def print_list(self):
@@ -181,7 +178,7 @@ dllist.delete(node_to_delete)
 dllist.print_list()  # 1 <-> 3 <-> None
 ```
 
-上面的示例演示了一个双向链表，它的实现方法与单向链表非常类似。但是它的每个节点有两个指针，分别指向上一个节点和下一个节点。
+上面的示例演示了一个双向链表，它的实现方法与单向链表非常类似。但是它的每个节点有两个指针，分别指向上一个节点和下一个节点。注意 `delete` 方法没有从头遍历查找，而是直接用节点自己的 `prev` 和 `next` 把它摘下来，所以在已经持有节点引用时删除是 $O(1)$ 的——这正是双向链表相对单向链表的主要优势。如果只知道要删的值、不知道节点在哪，仍然要先花 $O(n)$ 查找。
 
 ## 常见问题
 
@@ -288,13 +285,18 @@ class LinkedList:
 
     def create_cycle(self, pos):
         # 这个方法是用来为测试目的创建一个循环的
+        # pos 是环的入口节点下标，从 0 开始
+        if self.head is None:
+            raise ValueError("空链表不能创建环")
         tail = self.head
         while tail.next:
             tail = tail.next
-        
+
         cycle_start = self.head
         for i in range(pos):
             cycle_start = cycle_start.next
+            if cycle_start is None:
+                raise ValueError("pos 超出链表长度")
         tail.next = cycle_start
 
     def has_cycle(self):
@@ -358,6 +360,9 @@ class LinkedList:
 
     def remove_nth_from_end(self, n):
         # 标准快慢指针写法，健壮且易懂
+        if n <= 0:
+            print("n 必须是正整数")
+            return
         fast = self.head
         slow = self.head
 
@@ -397,33 +402,6 @@ print("\nAfter removing the 2nd node from the end:")
 llist.print_list()
 ```
 
-**标准写法说明**（这是第二种更健壮的实现，功能与上面相同）：
-
-```python
-    def remove_nth_from_end(self, n):
-        fast = self.head
-        slow = self.head
-
-        # 让快指针先走 n 步
-        for _ in range(n):
-            if fast is None:
-                print("n 大于链表长度")
-                return
-            fast = fast.next
-        
-        # 如果快指针走到了 None，说明倒数第 n 个节点就是头节点
-        if fast is None:
-            self.head = self.head.next
-            return
-
-        # 快慢指针同步移动，直到快指针到达最后一个节点
-        while fast.next:
-            fast = fast.next
-            slow = slow.next
-        
-        # 此时 slow 指向倒数第 n+1 个节点，删除其下一个节点
-        slow.next = slow.next.next
-```
 
 ### 两个链表的交点
 
@@ -455,7 +433,7 @@ def get_intersection_node(headA, headB):
     
     # Move both pointers of both lists till they collide
     while long_list and short_list:
-        if long_list == short_list:
+        if long_list is short_list:  # 交点是同一个节点对象，要用 is 而不是 ==（值相等不算相交）
             return long_list  # Intersection point
         long_list = long_list.next
         short_list = short_list.next
@@ -488,4 +466,4 @@ else:
     print("No intersection found.")
 ```
 
-如果两个链表完全不相交，那么函数将返回 None。
+如果两个链表完全不相交，那么函数将返回 None。注意判断相交用的是 `is` 而不是 `==`：交点的定义是两条链表从某个节点起共用同一串节点对象，仅仅是值相等（比如两个链表各有一个值为 8 的节点）并不构成相交。

@@ -26,13 +26,26 @@ Images stored in a computer are the most common real-world examples of multidime
 
 ### Arrays in Python
 
-In Python, the built-in `list` is a dynamic array rather than a fixed-size array. It uses a contiguous block of memory to store elements, enabling fast $O(1)$ random access. Unlike standard arrays, a list dynamically resizes: when its capacity is exceeded, Python automatically allocates a larger memory block, copies the existing elements to the new block, and releases the old memory. Because it uses contiguous memory, inserting or deleting elements in the middle of a list requires shifting subsequent elements, which runs in $O(n)$ time. However, appending or popping elements at the end of a list is an amortized $O(1)$ operation because no elements need to be shifted.
+In Python, the built-in `list` is a dynamic array rather than a fixed-size array. Note that what is stored contiguously is not the elements themselves but a row of **pointers** to them; the element objects are scattered across the heap. That contiguous row of pointers still enables fast $O(1)$ random access, but a list is not as cache-friendly as a true array—iterating means chasing pointers around memory. This is one reason the `array` module and NumPy arrays, discussed below, are faster for numerical work. Unlike standard arrays, a list dynamically resizes: when its capacity is exceeded, Python automatically allocates a larger memory block, copies the existing elements to the new block, and releases the old memory. Because it uses contiguous memory, inserting or deleting elements in the middle of a list requires shifting subsequent elements, which runs in $O(n)$ time. However, appending or popping elements at the end of a list is an amortized $O(1)$ operation because no elements need to be shifted.
 
-Compared to true arrays, Python lists carry additional memory overhead because they pre-allocate extra slots to speed up future append operations.
+Compared to true arrays, Python lists carry additional memory overhead: each element costs a pointer slot on top of the object itself, and lists pre-allocate extra slots to speed up future append operations.
 
 Nested lists (or "lists of lists") like `[[1, 2, 3], [4, 5]]` behave even less like true multidimensional arrays because the inner lists can have different lengths and are not stored contiguously in memory.
 
-When numerical computation with arrays is needed in Python, the NumPy (Numerical Python) library is generally used. Unlike lists, all elements in a NumPy array (`np.ndarray`) must be of the same data type. NumPy arrays can represent vectors (1D), matrices (2D), or higher-dimensional tensors. We will cover NumPy in more detail in the [NumPy](numpy) chapter. Here, to keep things simple, we will use Python lists to demonstrate standard array algorithms.
+Between `list` and NumPy there is a frequently overlooked middle option: the standard library `array` module. `array('i', [1, 2, 3])` creates a true array—elements of a single C type (`'i'` means C `int`), stored compactly and contiguously, with no third-party library required. The trade-off is that there are no vectorized operations, and appending a float raises an error immediately.
+
+When numerical computation with arrays is needed in Python, the NumPy (Numerical Python) library is generally used. Elements of a NumPy array (`np.ndarray`) normally share a single data type (the exception is `dtype=object`, which degenerates into a pointer array much like a list). NumPy arrays can represent vectors (1D), matrices (2D), or higher-dimensional tensors. We will cover NumPy in more detail in the [NumPy](numpy) chapter.
+
+Roughly speaking, the three options compare as follows:
+
+| | list | array module | numpy array |
+|---|---|---|---|
+| Element types | arbitrary, can mix | one C type | one dtype |
+| Storage | contiguous pointer array | compact, contiguous | compact, contiguous |
+| Vectorized operations | no | no | yes |
+| Third-party library needed | no | no | yes |
+
+Use `list` for general programming; use the `array` module to store large amounts of same-type numbers compactly without pulling in NumPy; use NumPy for numerical computing. Here, to keep things simple, we will use Python lists to demonstrate standard array algorithms.
 
 ## Common Array Operations
 
@@ -59,7 +72,7 @@ def find_max_value(arr):
     return max_value
 ```
 
-Similar interview problems, such as finding the second largest or third smallest element, follow the same basic structure. Finding the second largest number simply requires tracking two variables—the largest and the second largest—simultaneously during the scan.
+Similar interview problems, such as finding the second largest or third smallest element, follow the same basic structure. Finding the second largest number simply requires tracking two variables—the largest and the second largest—simultaneously during the scan. First, though, clarify what "second largest" means: the **second-largest distinct value** (for `[5, 5, 3]` the answer is 3), or the **value in second place after sorting** (for the same data the answer is 5). With duplicate maxima the two definitions disagree, and this distinction is exactly what such questions usually test.
 
 ### Searching for a Target in a Sorted Array
 
@@ -111,6 +124,21 @@ def binary_search(sorted_arr, target, left, right):
        return binary_search(sorted_arr, target, mid + 1, right)
 ```
 
+In real code you do not need to hand-write binary search; the standard library `bisect` module already provides it:
+
+```python
+import bisect
+
+sorted_arr = [1, 3, 3, 5, 7]
+print(bisect.bisect_left(sorted_arr, 3))   # 1, position of the first 3
+print(bisect.bisect_right(sorted_arr, 3))  # 3, position just after the last 3
+
+# insort inserts a new element while keeping the list sorted
+bisect.insort(sorted_arr, 4)
+print(sorted_arr)  # [1, 3, 3, 4, 5, 7]
+```
+
+`bisect_left` and `bisect_right` differ only when duplicates exist: the former returns the leftmost position among equal elements, the latter the position just after the rightmost. Note that while the search part of `insort` is $O(\log n)$, inserting shifts the following elements, so the operation as a whole is still $O(n)$. It suits "insert occasionally, look up often" workloads; it is not a priority queue (that is what the [heap](tree#heap) is for).
 
 ### Rotation
 
@@ -206,7 +234,7 @@ def find_duplicates(nums):
     return list(duplicates)
 
 nums = [1,2,3,2,1,5,6,5,5,5]
-print(find_duplicates(nums))  # Output: [1, 2, 5]
+print(find_duplicates(nums))  # Output similar to [1, 2, 5]; order is not guaranteed (it comes from set iteration)
 ```
 
 * **Time Complexity**: $O(n)$ because set lookups and insertions run in average $O(1)$ time, and we perform one pass over the array of size $n$.
@@ -258,6 +286,45 @@ In the code above, we define two pointers, `p1` and `p2`, pointing to the start 
 * **Time Complexity**: $O(m+n)$ because we process each element from both arrays exactly once, where $m$ and $n$ are the respective lengths of the two arrays.
 * **Space Complexity**: $O(m+n)$ to store the merged result in a new array.
 
+### Two Pointers and Sliding Window
+
+The "one pointer per array" technique used to merge sorted arrays above is a reusable pattern called **two pointers**. Another common shape puts one pointer at each end of the same array and moves them toward each other. For example, finding two numbers in a sorted array that sum to a target:
+
+```python
+def two_sum_sorted(nums, target):
+    left, right = 0, len(nums) - 1
+    while left < right:
+        s = nums[left] + nums[right]
+        if s == target:
+            return (left, right)
+        elif s < target:
+            left += 1    # Sum too small: move left pointer to increase it
+        else:
+            right -= 1   # Sum too large: move right pointer to decrease it
+    return None
+
+print(two_sum_sorted([1, 2, 4, 7, 11], 9))  # (1, 3), i.e. 2 + 7
+```
+
+Because the array is sorted, each comparison eliminates a whole row or column of combinations, so this takes $O(n)$ instead of the $O(n^2)$ of nested loops.
+
+A variant of two pointers is the **sliding window**: the two pointers delimit a contiguous range (the window), the right end keeps expanding, the left end shrinks as needed, and some statistic is maintained over the window. For example, the maximum sum of any length-$k$ contiguous subarray:
+
+```python
+def max_sum_k(nums, k):
+    window = sum(nums[:k])   # First window
+    best = window
+    for i in range(k, len(nums)):
+        # Slide right by one: add the element entering, subtract the one leaving
+        window += nums[i] - nums[i - k]
+        best = max(best, window)
+    return best
+
+print(max_sum_k([2, 1, 5, 1, 3, 2], 3))  # 9, i.e. 5 + 1 + 3
+```
+
+Recomputing each window from scratch would cost $O(nk)$; the sliding window does one addition and one subtraction per step, for $O(n)$ total. Problems of the form "contiguous subarray plus some optimum or condition" are usually sliding-window problems in disguise.
+
 ## Sorting
 
 In programming interviews, sorting algorithms are one of the most frequently discussed topics related to arrays.
@@ -308,7 +375,7 @@ For all three basic sorting algorithms above, sorting $n$ elements requires $n$ 
 
 ### Quick Sort
 
-Some algorithms optimize performance by eliminating these redundant comparisons. The most widely used is the **Quick Sort** algorithm.
+Some algorithms optimize performance by eliminating these redundant comparisons. The classic example is the **Quick Sort** algorithm.
 
 Continuing with the apple example, we first pick one apple from the pile as a "pivot" and compare all other apples against it. Apples smaller than the pivot are placed to its left, and apples larger are placed to its right. The pivot is now in its final sorted position, dividing the remaining apples into a left pile and a right pile. Because every apple in the left pile is smaller than any apple in the right pile, we never need to compare apples between the two piles. We then recursively apply the same pivot-and-partition process to the left and right piles until the entire array is sorted.
 
@@ -331,9 +398,9 @@ print("Sorted array:", sorted_arr)
 
 Note: The Python implementation above uses extra list space for code simplicity and is not an in-place sort. In space-sensitive scenarios, standard quick sort should operate on the original array through index swapping.
 
-Quick Sort is the most commonly used sorting algorithm in real-world software, and many standard libraries base their sorting functions on it. By eliminating unnecessary comparisons, it achieves an average time complexity of $O(n \log n)$.
+By eliminating unnecessary comparisons, Quick Sort achieves an average time complexity of $O(n \log n)$. It is worth noting, though, that it is not what most language runtimes actually ship today: Python's and JavaScript's built-in sorts use Timsort (see the end of this chapter), Java uses TimSort for objects and dual-pivot quicksort for primitives, and C++ `std::sort` uses introsort (a hybrid of quicksort, heapsort, and insertion sort). Quick Sort remains the classic illustration of divide and conquer, and a frequent interview topic.
 
-However, Quick Sort has a vulnerability: in the worst-case scenario—such as when the array is already sorted or nearly sorted, and the pivot is chosen poorly (e.g., always selecting the first or last element)—the partitions become highly asymmetric. One partition may receive almost all elements while the other remains empty. If this asymmetry persists, the recursion depth reaches $O(n)$, and the time complexity degrades to $O(n^2)$.
+However, Quick Sort has a vulnerability: its worst case degrades to $O(n^2)$. Whether that worst case occurs depends on how the **pivot choice** interacts with the input. The code above picks the middle element as pivot, so an already-sorted input splits evenly every time—the ideal case. The dangerous combination is a fixed first (or last) element pivot together with an already (nearly) sorted input: the partitions become highly asymmetric, one side getting a single element and the other everything else, the recursion depth reaches $O(n)$, and the time complexity degrades to $O(n^2)$. Real implementations therefore pick the pivot at random, or use tricks like median-of-three, to avoid this degeneration.
 
 ### Merge Sort
 
@@ -362,7 +429,7 @@ def merge(left, right):
 
     # Merge elements while both sublists have values
     while i < len(left) and j < len(right):
-        if left[i] < right[j]:
+        if left[i] <= right[j]:  # On ties take from the left first, keeping the sort stable
             result.append(left[i])
             i += 1
         else:
@@ -387,18 +454,22 @@ sorted_arr = merge_sort(arr)
 print(sorted_arr)  # Output: [3, 9, 10, 27, 38, 43, 82]
 ```
 
-While Merge Sort is more complex to implement than Quick Sort, it has a distinct advantage: its time complexity is guaranteed to be $O(n \log n)$ in the best, worst, and average cases, where $n$ is the length of the array.
+While Merge Sort is more complex to implement than Quick Sort, it has distinct advantages: its time complexity is guaranteed to be $O(n \log n)$ in the best, worst, and average cases, where $n$ is the length of the array; and it is **stable**—elements with equal values keep their original relative order (taking from the left half on ties in the merge step is exactly what ensures this). Stability may sound minor, but it is what allows successive sorts by different keys to compose, as we will see with `sorted()` at the end of this chapter.
 
-Can we sort even faster? If a sorting algorithm relies on pairwise comparisons, it is mathematically proven to require at least $O(n \log n)$ comparisons in the worst case. Therefore, comparison-based sorting cannot run faster than $O(n \log n)$.
+Can we sort even faster? A comparison-based sort must distinguish among the $n!$ possible orderings of $n$ elements, and each comparison at best halves the possibilities, so at least $\log_2(n!)$ comparisons are necessary. By Stirling's approximation, $\log_2(n!) \approx n\log_2 n - 1.44n$; in other words, comparison sorting has a lower bound of $\Omega(n\log n)$ and cannot go faster.
 
 ### Counting Sort
 
-However, certain sorting problems do not require element comparison. Instead, they leverage array indexing. Because array indexing takes $O(1)$ time, these non-comparison-based sorting algorithms can break the $O(n \log n)$ lower bound. A prime example is **Counting Sort**.
+However, certain sorting problems do not require element comparison. Instead, they leverage array indexing, so these non-comparison-based sorting algorithms can break the $\Omega(n\log n)$ comparison lower bound. A prime example is **Counting Sort**.
 
 Suppose we want to sort the integers `[5, 4, 2, 8, 7]`. We first allocate a "counting array" to store frequencies. The size of this counting array must be at least `max(array) + 1` to accommodate all possible values. In our case, the maximum value is `8`, so we allocate an array of size `9` initialized to zeros. Next, we scan the input array: since the first number is `5`, we increment the value at index `5` of the counting array; the second number is `4`, so we increment the value at index `4`, and so on. Once counting is complete, we iterate through the counting array and reconstruct the sorted elements based on their recorded counts.
 
 ```python
 def counting_sort(arr):
+    if not arr:
+        return []
+    if min(arr) < 0:
+        raise ValueError("counting_sort only supports non-negative integers")
     # Find the maximum value in the array to sort
     max_val = max(arr)
     
@@ -423,12 +494,35 @@ sorted_arr = counting_sort(arr)
 print("Sorted array:", sorted_arr)
 ```
 
-Counting Sort runs in $O(n + k)$ time, where $n$ is the number of elements and $k$ is the range of the input values. Because it has no nested loops, its execution time scales linearly.
+Counting Sort runs in $O(n + k)$ time and $O(k)$ space, where $n$ is the number of elements and $k$ is the size of the value range (here, the maximum value plus one). It is only close to linear when $k$ is comparable to $n$. That is precisely its boundary of applicability: for the input `[0, 10**9]`—just two elements—it would try to allocate a counting array a billion entries long and run out of memory.
 
 While Counting Sort is exceptionally fast, its application is highly constrained: it only works on non-negative integers (or data that can map to them), and it becomes impractical if the range of values $k$ is significantly larger than the number of elements $n$ (since it would require excessive memory). Thus, general-purpose comparison-based sorts like Quick Sort remain much more widely used.
 
-## The sorted() Higher-Order Function
+## sorted() and Timsort
 
-Python's built-in `sorted()` function (and the `.sort()` method on lists) uses a hybrid sorting algorithm called **Timsort**.
+The hand-written sorting algorithms above are mainly for understanding the principles. In real work, always sort with Python's built-in `sorted()` function or the `list.sort()` method, which use an algorithm called **Timsort**.
 
-Timsort is a stable, real-world optimized algorithm that combines Merge Sort and Insertion Sort. For small arrays or segments that are already nearly sorted, it uses Insertion Sort to minimize overhead. For larger datasets, it divides the array into segments (runs), sorts them using Insertion Sort, and then merges them using Merge Sort. This allows Timsort to achieve $O(n)$ time complexity in the best case (for fully sorted input) while maintaining a worst-case complexity of $O(n \log n)$.
+Timsort is a hybrid of merge sort and insertion sort, with one key difference from the merge sort written above: instead of blindly chopping the array into blocks, it first scans for stretches that are **already ordered** (called runs). Real-world data is often partially ordered—logs appended by time, a table with a few rows edited—and those existing runs can be used as they are. Runs that are too short are extended to a minimum length (minrun) using insertion sort, and then runs are merged pairwise as in merge sort. Merging has an extra optimization called galloping: when one side wins many times in a row, it switches to binary search and moves whole stretches at once instead of comparing element by element. The result is $O(n\log n)$ in the worst case, but as fast as $O(n)$ on already-sorted or nearly-sorted data.
+
+Timsort is also **stable**: elements with equal values keep their original relative order. This enables a handy technique for multi-key sorting—sort in several passes, first by the secondary key, then by the primary key, and the earlier pass's order survives within equal primary keys. For example, sort by name first and then by department, and within each department the names remain in order.
+
+What you need day to day is its parameters:
+
+```python
+students = [('Ming', 90), ('Hong', 85), ('Gang', 90)]
+
+# key says what to sort by: here, the score
+print(sorted(students, key=lambda s: s[1]))
+# [('Hong', 85), ('Ming', 90), ('Gang', 90)] — the two 90s keep their original order (stable)
+
+# reverse=True for descending order
+print(sorted(students, key=lambda s: s[1], reverse=True))
+
+# Sort strings by length
+print(sorted(['banana', 'kiwi', 'apple'], key=len))
+# ['kiwi', 'apple', 'banana']
+```
+
+`key` takes a function that is called once per element and returns the value to compare by. Do not implement descending order by sorting ascending and then reversing with `[::-1]`—that also reverses the order of equal elements, destroying stability; use `reverse=True` instead.
+
+Finally, distinguish the two entry points: `sorted(iterable)` accepts any iterable and returns a **new** list, leaving the original untouched; `list.sort()` is a list method that sorts **in place** and returns `None`. Use the former when you need to keep the original order, the latter to save a copy when you do not.

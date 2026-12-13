@@ -145,21 +145,19 @@ class DoublyLinkedList:
             self.head.prev = new_node
         self.head = new_node
 
-    # Delete a node
+    # Delete a node. Given the node itself this is O(1): unlink it directly
+    # via prev/next, with no traversal to search for it.
     def delete(self, node):
-        cur_node = self.head
-        while cur_node:
-            if cur_node == node:
-                # Delete the head node
-                if cur_node.prev:
-                    cur_node.prev.next = cur_node.next
-                else:
-                    self.head = cur_node.next
-                # Delete the tail node
-                if cur_node.next:
-                    cur_node.next.prev = cur_node.prev
-                return  # Node deleted, exit loop
-            cur_node = cur_node.next
+        if node is None:
+            return
+        # Make the predecessor skip over node; update head if node is the head
+        if node.prev:
+            node.prev.next = node.next
+        else:
+            self.head = node.next
+        # Point the successor's prev at node's predecessor
+        if node.next:
+            node.next.prev = node.prev
 
     # Print the linked list
     def print_list(self):
@@ -181,7 +179,7 @@ dllist.delete(node_to_delete)
 dllist.print_list()  # 1 <-> 3 <-> None
 ```
 
-The implementation of a doubly linked list is similar to that of a singly linked list, except that each node contains two pointers to reference both its predecessor and successor.
+The implementation of a doubly linked list is similar to that of a singly linked list, except that each node contains two pointers to reference both its predecessor and successor. Note that `delete` does not traverse the list searching for the node; it unlinks the node directly using its own `prev` and `next`, so deletion is $O(1)$ once you hold a reference to the node—this is the main advantage of a doubly linked list over a singly linked one. If you only know the value to delete and not where the node is, finding it still costs $O(n)$.
 
 ## Common Problems
 
@@ -291,14 +289,19 @@ class LinkedList:
         last_node.next = new_node
 
     def create_cycle(self, pos):
-        # This method is used to create a cycle for testing purposes
+        # This method is used to create a cycle for testing purposes.
+        # pos is the index (from 0) of the node where the cycle begins.
+        if self.head is None:
+            raise ValueError("Cannot create a cycle in an empty list")
         tail = self.head
         while tail.next:
             tail = tail.next
-        
+
         cycle_start = self.head
         for i in range(pos):
             cycle_start = cycle_start.next
+            if cycle_start is None:
+                raise ValueError("pos is beyond the length of the list")
         tail.next = cycle_start
 
     def has_cycle(self):
@@ -363,6 +366,9 @@ class LinkedList:
         print("None")
 
     def remove_nth_from_end(self, n):
+        if n <= 0:
+            print("n must be a positive integer")
+            return
         fast = self.head
         slow = self.head
 
@@ -402,33 +408,6 @@ print("\nAfter removing the 2nd node from the end:")
 llist.print_list()
 ```
 
-This problem has a robust "fast and slow pointer" implementation. We advance the fast pointer $n$ steps. If the fast pointer becomes `None`, it means the node to remove is the head node itself. Otherwise, we advance both pointers until the fast pointer reaches the last node, at which point the slow pointer will be positioned just before the node to be deleted:
-
-```python
-    def remove_nth_from_end(self, n):
-        fast = self.head
-        slow = self.head
-
-        # Let the fast pointer move n steps first
-        for _ in range(n):
-            if fast is None:
-                print("n is greater than the length of the linked list")
-                return
-            fast = fast.next
-        
-        # If the fast pointer reaches None, it means the nth node from the end is the head node
-        if fast is None:
-            self.head = self.head.next
-            return
-
-        # Move the fast and slow pointers synchronously until the fast pointer reaches the last node
-        while fast.next:
-            fast = fast.next
-            slow = slow.next
-        
-        # At this point, slow points to the (n+1)th node from the end, delete its next node
-        slow.next = slow.next.next
-```
 
 ### Intersection of Two Linked Lists
 
@@ -460,7 +439,7 @@ def get_intersection_node(headA, headB):
     
     # Move both pointers of both lists till they collide
     while long_list and short_list:
-        if long_list == short_list:
+        if long_list is short_list:  # Intersection means the same node object: use is, not == (equal values do not count)
             return long_list  # Intersection point
         long_list = long_list.next
         short_list = short_list.next
@@ -494,3 +473,5 @@ else:
 ```
 
 If the two linked lists are completely disjoint, the function returns `None`.
+
+Note that the intersection test uses `is`, not `==`: two lists intersect when they share the same chain of node objects from some node onward. Merely having equal values (say, each list has its own node with value 8) is not an intersection.

@@ -4,7 +4,7 @@
 
 链表中每个节点只有一个后续节点，如果每个节点可以指向多个后续节点的话，就构成了树数据结构。链表可以认为是一种特殊的树。树在面试中可能是被问的最多的数据结构，它比数组和链表复杂，又不至于太复杂，正适合各种面试。
 
-树的节点（Node）与链表的节点类似。树顶部的节点被称为根节点（Root），一棵树中只有一个根节点。连接两个节点的线被称为边（Edge）。根节点在第 0 层，它的子节点在第 1 层，以此类推。连接两个节点的线叫做边，根节点到最远叶节点的最长路径的边数被称为树的高度。
+树的节点（Node）与链表的节点类似。树顶部的节点被称为根节点（Root），一棵树中只有一个根节点。连接两个节点的线被称为边（Edge）。根节点在第 0 层，它的子节点在第 1 层，以此类推。连接两个节点的线叫做边，根节点到最远叶节点的最长路径的边数被称为树的高度。提醒一句：层数和高度的计数有两种约定——本书用的是“根在第 0 层、高度按边数计”，也有教材用“根在第 1 层、高度按节点数计”，两种约定下同一棵树的高度差 1。面试或读其他资料时先确认对方用的是哪种约定，免得差一位。
 
 ## 二叉树
 
@@ -94,7 +94,9 @@ BinaryTree 类用于创建和操作二叉树。类中维护了一个属性 root 
 ```python
 from collections import deque
 
-class Node:
+class TreeNode:
+    # 注意：这是普通树的节点，用 children 列表存所有子节点；
+    # 和前面二叉树的 TreeNode（left/right 两个指针）不是一回事
     def __init__(self, value):
         self.value = value
         self.children = []
@@ -111,12 +113,12 @@ def bfs_queue(node):
             queue.append(child)
             
 # 使用示例
-root = Node('A')
-root.add_child(Node('B'))
-root.add_child(Node('C'))
-root.children[0].add_child(Node('D'))
-root.children[0].add_child(Node('E'))
-root.children[1].add_child(Node('F'))
+root = TreeNode('A')
+root.add_child(TreeNode('B'))
+root.add_child(TreeNode('C'))
+root.children[0].add_child(TreeNode('D'))
+root.children[0].add_child(TreeNode('E'))
+root.children[1].add_child(TreeNode('F'))
 
 bfs_queue(root)
 ```
@@ -151,14 +153,25 @@ def dfs_stack(root):
         if current.left:
             stack.append(current.left)
 
-# 使用之前定义的二叉树进行测试
+# 构造一棵二叉树进行测试（自包含，不依赖前面的代码块）
 #       1
 #     /   \
 #    2     3
 #   / \
 #  4   5
+class TreeNode:
+    def __init__(self, value):
+        self.value = value
+        self.left = None
+        self.right = None
 
-dfs_stack(bt.root)
+root = TreeNode(1)
+root.left = TreeNode(2)
+root.right = TreeNode(3)
+root.left.left = TreeNode(4)
+root.left.right = TreeNode(5)
+
+dfs_stack(root)
 # 输出: 1 2 4 5 3 (这实际上就是前序遍历的顺序)
 
 ```
@@ -232,7 +245,7 @@ print(bst.search(9))  # 输出: False
 
 ```
 
-在理想情况下（树是平衡的），二叉搜索树的插入和查找的时间复杂度都是 $O(\log_2 n)$。但是，如果插入的数据是有序的（例如 `[1, 2, 3, 4, 5]`），树会退化成一个链表，此时时间复杂度会变成 $O(n)$。为了解决这个问题，在高级应用中通常会使用**平衡二叉树**（如 AVL 树或红黑树），它们能自动调整结构以保持树的平衡。
+在理想情况下（树是平衡的），二叉搜索树的插入和查找的时间复杂度都是 $O(\log_2 n)$。但是，如果插入的数据是有序的（例如 `[1, 2, 3, 4, 5]`），树会退化成一个链表，此时时间复杂度会变成 $O(n)$。为了解决这个问题，在高级应用中通常会使用**平衡二叉树**（如 AVL 树或红黑树），它们能自动调整结构以保持树的平衡。另外提醒：上面 `insert` 和 `search` 都是递归实现，递归深度等于树的高度；树退化成链表且节点很多时（比如上千个），会撞上 Python 的递归深度上限抛 `RecursionError`。这也是实际实现中更常用平衡树或迭代写法的原因之一。
 
 ## 堆
 
@@ -277,3 +290,100 @@ print(f"转换后的堆: {data}")        # 输出: [1, 3, 9, 7, 5]
 ```
 
 堆最常见的应用场景是**优先队列**（Priority Queue）。在任务调度系统中，我们可能希望优先处理高优先级的任务，而不是简单地按照先进先出的顺序处理，这时堆就是最佳选择。此外，堆也常用于“寻找最大的 K 个元素”这类问题。
+
+`heapq` 还提供了两个现成的函数，处理“找最大/最小的 K 个元素”这类问题：`heapq.nlargest(k, iterable)` 和 `heapq.nsmallest(k, iterable)`。当 k 远小于元素总数时，它们比先整体排序再切片更划算：
+
+```python
+import heapq
+
+data = [5, 1, 9, 3, 7]
+print(heapq.nlargest(3, data))   # [9, 7, 5]
+print(heapq.nsmallest(2, data))  # [1, 3]
+```
+
+`heapq` 只有最小堆。需要最大堆时，常用技巧是把数值取负再入堆，取出时再取负回来：
+
+```python
+import heapq
+
+data = [5, 1, 9, 3, 7]
+max_heap = [-x for x in data]
+heapq.heapify(max_heap)
+print(-heapq.heappop(max_heap))  # 9
+```
+
+用堆做优先队列时，元素通常是 `(优先级, 任务)` 这样的元组。有一个坑要避开：当两个元素的优先级相等时，Python 会继续比较元组的第二个元素；如果任务是字典、自定义对象等不可比较的类型，就会抛 `TypeError`。标准解法是在中间加一个递增的序号作第二关键字，既保证可比较，又让同优先级的任务保持先来后到：
+
+```python
+import heapq
+from itertools import count
+
+counter = count()
+pq = []
+for priority, task in [(2, '写报告'), (1, '修 bug'), (1, '回邮件')]:
+    heapq.heappush(pq, (priority, next(counter), task))
+
+while pq:
+    print(heapq.heappop(pq)[2])
+# 修 bug、回邮件、写报告（同为优先级 1 的两个任务按入队顺序出队）
+```
+
+## 从树到图
+
+树是图（Graph）的一种特殊情况：没有环、每个节点只有一个父节点。把这两个限制去掉——节点之间可以任意连接、可以有环——就是图。社交网络、地图路线、依赖关系都是图。
+
+图在 Python 里最常用的表示法是**邻接表**：一个字典，键是节点，值是它直接相连的邻居列表：
+
+```python
+graph = {
+    'A': ['B', 'C'],
+    'B': ['A', 'D', 'E'],
+    'C': ['A', 'F'],
+    'D': ['B'],
+    'E': ['B', 'F'],
+    'F': ['C', 'E'],
+}
+```
+
+BFS 和 DFS 的思路和遍历树时完全一样，唯一多出来的一件事是：图有环，不记录访问过的节点就会无限循环。所以遍历图时必须维护一个 `visited` 集合，入队/递归之前先检查：
+
+```python
+from collections import deque
+
+graph = {
+    'A': ['B', 'C'],
+    'B': ['A', 'D', 'E'],
+    'C': ['A', 'F'],
+    'D': ['B'],
+    'E': ['B', 'F'],
+    'F': ['C', 'E'],
+}
+
+def bfs(graph, start):
+    visited = {start}
+    queue = deque([start])
+    order = []
+    while queue:
+        node = queue.popleft()
+        order.append(node)
+        for neighbor in graph[node]:
+            if neighbor not in visited:
+                visited.add(neighbor)
+                queue.append(neighbor)
+    return order
+
+def dfs(graph, start, visited=None, order=None):
+    if visited is None:
+        visited, order = set(), []
+    visited.add(start)
+    order.append(start)
+    for neighbor in graph[start]:
+        if neighbor not in visited:
+            dfs(graph, neighbor, visited, order)
+    return order
+
+print(bfs(graph, 'A'))  # ['A', 'B', 'C', 'D', 'E', 'F']
+print(dfs(graph, 'A'))  # ['A', 'B', 'D', 'E', 'F', 'C']
+```
+
+对照前面的树遍历代码可以看到，差别只有 `visited` 这一处。记住这个差别，树的 BFS/DFS 就能直接迁移到图上；忘了它，程序会在环里转个不停。

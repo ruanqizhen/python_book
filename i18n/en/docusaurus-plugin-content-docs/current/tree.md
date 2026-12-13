@@ -4,7 +4,7 @@
 
 In a linked list, each node has at most one successor. If each node can point to multiple successors, we get a **tree** data structure. A linked list can therefore be viewed as a specialized, linear tree. Trees are among the most frequently tested data structures in interviews; they are more complex than arrays or linked lists, yet highly structured, making them ideal for testing algorithmic thinking.
 
-A tree's nodes are structured hierarchically. The node at the very top of the tree is called the **root**, and a tree contains exactly one root node. The connections between nodes are referred to as **edges**. Nodes without any children are called **leaves**. The root node resides at level 0, its children at level 1, and so on. The **height** of a tree is defined as the number of edges on the longest path from the root to any leaf node.
+A tree's nodes are structured hierarchically. The node at the very top of the tree is called the **root**, and a tree contains exactly one root node. The connections between nodes are referred to as **edges**. Nodes without any children are called **leaves**. The root node resides at level 0, its children at level 1, and so on. The **height** of a tree is defined as the number of edges on the longest path from the root to any leaf node. A word of caution: there are two conventions for levels and height. This book uses "root at level 0, height counted in edges"; other texts use "root at level 1, height counted in nodes", which makes the height of the same tree differ by one. In interviews, or when reading other material, first confirm which convention is in use.
 
 ## Binary Tree
 
@@ -101,20 +101,22 @@ def bfs_queue(node):
             queue.append(child)
 
 # Usage example
-class Node:
+class TreeNode:
+    # Note: this is a general-tree node holding all children in a list;
+    # it is not the binary-tree TreeNode (left/right pointers) from earlier.
     def __init__(self, value):
         self.value = value
         self.children = []
-    
+
     def add_child(self, obj):
         self.children.append(obj)
 
-root = Node('A')
-root.add_child(Node('B'))
-root.add_child(Node('C'))
-root.children[0].add_child(Node('D'))
-root.children[0].add_child(Node('E'))
-root.children[1].add_child(Node('F'))
+root = TreeNode('A')
+root.add_child(TreeNode('B'))
+root.add_child(TreeNode('C'))
+root.children[0].add_child(TreeNode('D'))
+root.children[0].add_child(TreeNode('E'))
+root.children[1].add_child(TreeNode('F'))
 
 bfs_queue(root)
 ```
@@ -147,14 +149,25 @@ def dfs_stack(root):
         if current.left:
             stack.append(current.left)
 
-# Test using the previously defined binary tree
+# Build a binary tree for testing (self-contained; does not rely on earlier code blocks)
 #       1
 #     /   \
 #    2     3
 #   / \
 #  4   5
+class TreeNode:
+    def __init__(self, value):
+        self.value = value
+        self.left = None
+        self.right = None
 
-dfs_stack(bt.root)
+root = TreeNode(1)
+root.left = TreeNode(2)
+root.right = TreeNode(3)
+root.left.left = TreeNode(4)
+root.left.right = TreeNode(5)
+
+dfs_stack(root)
 # Output: 1 2 4 5 3 (this is essentially the order of preorder traversal)
 
 ```
@@ -228,7 +241,7 @@ print(bst.search(9))  # Output: False
 
 ```
 
-In a balanced BST, both insertion and search run in $O(\log n)$ time. However, if sorted data (e.g., `[1, 2, 3, 4, 5]`) is inserted sequentially, the tree degenerates into a linear structure similar to a linked list, causing operations to degrade to $O(n)$ time. To prevent this, real-world systems use self-balancing binary search trees (such as AVL trees or red-black trees) that automatically restructure themselves during insertions and deletions.
+In a balanced BST, both insertion and search run in $O(\log n)$ time. However, if sorted data (e.g., `[1, 2, 3, 4, 5]`) is inserted sequentially, the tree degenerates into a linear structure similar to a linked list, causing operations to degrade to $O(n)$ time. To prevent this, real-world systems use self-balancing binary search trees (such as AVL trees or red-black trees) that automatically restructure themselves during insertions and deletions. One more caution: the `insert` and `search` implementations above are recursive, and their recursion depth equals the height of the tree. On a degenerate tree with a thousand or more nodes, they will hit Python's recursion limit and raise `RecursionError`—another reason real implementations prefer balanced trees or iterative code.
 
 ## Heap
 
@@ -273,3 +286,100 @@ print(f"Heap after conversion: {data}")  # Output: [1, 3, 9, 7, 5]
 ```
 
 The primary application of heaps is implementing **Priority Queues**. For instance, a task scheduling system might need to execute high-priority tasks first rather than in FIFO order, making a heap the perfect choice. Heaps are also widely used for top-K queries, such as "finding the $K$ largest elements".
+
+`heapq` also provides two ready-made functions for "the $K$ largest/smallest elements" problems: `heapq.nlargest(k, iterable)` and `heapq.nsmallest(k, iterable)`. When $k$ is much smaller than the total number of elements, they beat sorting everything and slicing:
+
+```python
+import heapq
+
+data = [5, 1, 9, 3, 7]
+print(heapq.nlargest(3, data))   # [9, 7, 5]
+print(heapq.nsmallest(2, data))  # [1, 3]
+```
+
+`heapq` only implements a min-heap. When you need a max-heap, the usual trick is to negate the numbers on the way in and negate them back on the way out:
+
+```python
+import heapq
+
+data = [5, 1, 9, 3, 7]
+max_heap = [-x for x in data]
+heapq.heapify(max_heap)
+print(-heapq.heappop(max_heap))  # 9
+```
+
+When a heap serves as a priority queue, elements are usually tuples like `(priority, task)`. There is a trap here: when two priorities are equal, Python goes on to compare the second element of the tuple, and if the tasks are dictionaries, custom objects, or anything else unorderable, that raises `TypeError`. The standard fix is to insert an ever-increasing sequence number as the second element, which both guarantees comparability and keeps equal-priority tasks in arrival order:
+
+```python
+import heapq
+from itertools import count
+
+counter = count()
+pq = []
+for priority, task in [(2, 'write report'), (1, 'fix bug'), (1, 'reply to email')]:
+    heapq.heappush(pq, (priority, next(counter), task))
+
+while pq:
+    print(heapq.heappop(pq)[2])
+# fix bug, reply to email, write report (the two priority-1 tasks leave in arrival order)
+```
+
+## From Trees to Graphs
+
+A tree is a special case of a **graph**: no cycles, and every node has exactly one parent. Drop those two restrictions—nodes may connect arbitrarily and cycles are allowed—and you have a graph. Social networks, road maps, and dependency relationships are all graphs.
+
+The most common representation in Python is an **adjacency list**: a dictionary whose keys are nodes and whose values are lists of directly connected neighbors:
+
+```python
+graph = {
+    'A': ['B', 'C'],
+    'B': ['A', 'D', 'E'],
+    'C': ['A', 'F'],
+    'D': ['B'],
+    'E': ['B', 'F'],
+    'F': ['C', 'E'],
+}
+```
+
+BFS and DFS work exactly as they did on trees, with one addition: graphs have cycles, so without recording visited nodes the traversal would loop forever. Graph traversal must maintain a `visited` set and check it before enqueueing or recursing:
+
+```python
+from collections import deque
+
+graph = {
+    'A': ['B', 'C'],
+    'B': ['A', 'D', 'E'],
+    'C': ['A', 'F'],
+    'D': ['B'],
+    'E': ['B', 'F'],
+    'F': ['C', 'E'],
+}
+
+def bfs(graph, start):
+    visited = {start}
+    queue = deque([start])
+    order = []
+    while queue:
+        node = queue.popleft()
+        order.append(node)
+        for neighbor in graph[node]:
+            if neighbor not in visited:
+                visited.add(neighbor)
+                queue.append(neighbor)
+    return order
+
+def dfs(graph, start, visited=None, order=None):
+    if visited is None:
+        visited, order = set(), []
+    visited.add(start)
+    order.append(start)
+    for neighbor in graph[start]:
+        if neighbor not in visited:
+            dfs(graph, neighbor, visited, order)
+    return order
+
+print(bfs(graph, 'A'))  # ['A', 'B', 'C', 'D', 'E', 'F']
+print(dfs(graph, 'A'))  # ['A', 'B', 'D', 'E', 'F', 'C']
+```
+
+Comparing with the tree traversals earlier, the only difference is the `visited` set. Remember that one difference and tree BFS/DFS transfer directly to graphs; forget it and the program spins around a cycle forever.
