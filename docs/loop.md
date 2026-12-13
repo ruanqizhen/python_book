@@ -121,7 +121,7 @@ print(list(range(3)))     # 输出： [0, 1, 2]
 
 ```c
 for (int i=0; i<10; i++) {
-    printf(array[i]);
+    printf("%d", array[i]);
 }
 ```
 
@@ -215,6 +215,20 @@ combined = list(zip_longest(list1, list2, fillvalue="缺失"))
 print(combined)  # 输出: [(1, 'a'), (2, 'b'), (3, 'c'), (4, '缺失')]
 ```
 
+不过，长度不一致有时候恰恰说明程序写错了，比如学生名单和成绩名单本应一一对应，少了一个成绩就意味着数据出了问题。这时与其让 zip() 悄悄截断，不如让它报错。从 Python 3.10 起，zip() 支持 `strict=True` 参数：只要几个可迭代对象长度不一致，就抛出 ValueError。
+
+```python
+students = ['张三', '李四', '王五']
+scores = [90, 85]  # 少了一个成绩
+
+for student, score in zip(students, scores, strict=True):
+    print(student, score)
+# 抛出 ValueError: zip() argument 2 is shorter than argument 1
+```
+
+当几个列表本应等长时，建议习惯性地加上 `strict=True`，让数据错误尽早暴露，而不是被截断悄悄掩盖。
+
+顺带一提，itertools 里还有两个与循环分组有关的常用工具：`pairwise()`（3.10 起）把相邻元素两两配对，如 `[1, 2, 3]` 变成 `(1, 2), (2, 3)`，适合计算相邻差值；`batched()`（3.12 起）把数据按固定大小分批，如 `batched(range(7), 3)` 得到 `(0, 1, 2), (3, 4, 5), (6,)`，适合分批处理数据。它们的详细用法见[迭代器](iterator)一节。
 
 ### break 语句
 
@@ -290,6 +304,19 @@ search_in_list(my_list, 3)  # 应该找到目标值 3
 search_in_list(my_list, 6)  # 输出： “没找到”
 ```
 
+还有一个与 for 循环有关的小细节：循环变量在循环结束后仍然存在，会保留最后一次迭代的值（如果可迭代对象为空，则保持循环前的值不变）。这与[推导式](comprehension)不同，推导式有自己的作用域，其中的变量不会泄漏到外面：
+
+```python
+for i in range(3):
+    pass
+print(i)  # 输出: 2，循环变量泄漏到了循环之外
+
+squares = [j * j for j in range(3)]
+# print(j)  # 报错 NameError，推导式中的 j 不会泄漏
+```
+
+利用泄漏的循环变量写代码容易让人困惑，最好不要依赖它；如果确实需要在循环后使用某个值，就在循环里把它显式保存到另一个变量中。
+
 ## while 循环
 
 ### 基本用法
@@ -356,6 +383,37 @@ while count < 5:
 # 2
 # 4
 # 5
+```
+
+### 带有 else 子句的 while 循环
+
+while 循环同样可以带 else 子句，规则与 for 循环一致：当循环因为条件变为 False 而正常结束时，执行 else 块；如果循环是被 break 跳出的，则不执行。
+
+```python
+count = 3
+while count > 0:
+    print(count)
+    count -= 1
+else:
+    print("倒计时结束")  # 条件变为 False，正常结束，执行 else
+
+# 输出:
+# 3
+# 2
+# 1
+# 倒计时结束
+```
+
+一个典型用法是带重试次数上限的尝试：循环里成功了就 break，else 块里处理“试完所有次数仍未成功”的情况。
+
+```python
+attempts = 0
+while attempts < 3:
+    attempts += 1
+    if try_connect():   # 假设这是尝试连接的函数，成功返回 True
+        break
+else:
+    print("重试 3 次仍未成功")
 ```
 
 ### 死循环

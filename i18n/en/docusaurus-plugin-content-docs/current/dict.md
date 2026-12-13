@@ -21,9 +21,10 @@ person = {
 ```
 
 Points to note:
-* Dictionary keys must be of an **immutable** (and hashable) type, such as integers, floats, strings, or tuples. Lists and dictionaries cannot be keys. This constraint ensures keys cannot be modified in place, which would break the dictionary's lookup integrity.
+* Dictionary keys must be **hashable**: they must have a hash value that never changes during their lifetime. Integers, floats, and strings are hashable; lists, dictionaries, and sets are not, and cannot be keys. Note that "hashable" is not exactly "immutable": a tuple is immutable, yet `(1, [2])` is still unhashable because it contains a list, so it cannot be a key; conversely, an instance of an ordinary custom class can have its attributes modified, yet it is hashable by default (hashed by identity) and can be a key. The real requirement is only this: a key's hash and equality must not change while it is used as a key, or lookups would break.
 * Keys are unique: adding a duplicate key overwrites its existing value.
 * Values can be of any data type, including lists, tuples, or other dictionaries.
+* A dictionary remembers the insertion order of its pairs, and iteration follows that order. This has been guaranteed by the language specification since Python 3.7 (CPython already behaved this way in 3.6), so you can rely on it; equality, however, ignores order: `{'a': 1, 'b': 2} == {'b': 2, 'a': 1}` is `True`.
 
 ### The dict() Function
 
@@ -207,6 +208,8 @@ x, y = x[y] = {}, "a"
 print(x)
 ```
 
+The answer is `{'a': ({}, 'a')}` — more precisely, it prints `{'a': ({...}, 'a')}`, where `{...}` means the dictionary contains a reference to itself. The reason is the order of chained assignment: the right-hand side is evaluated first, giving the tuple `({}, "a")`, and then the targets are assigned from left to right. First `x, y` is unpacked, so `x = {}` and `y = "a"`; then `x[y] = ({}, "a")` runs, and by now `x` and `y` already have values, so the whole tuple is stored under `x["a"]` — and the tuple's first element is `x` itself, so the dictionary refers to itself. This is a puzzle about assignment order; never write code like this in practice.
+
 ### Deleting Key-Value Pairs
 
 Delete a key-value pair from a dictionary using the `del` statement:
@@ -283,6 +286,15 @@ for key, value in person.items():
 
 Warning: Never add or remove keys while iterating over a dictionary. Doing so raises a `RuntimeError`. If you need to modify keys during a loop, iterate over a static list copy of the keys instead: `for key in list(my_dict.keys()):`.
 
+The `keys()` view also behaves like a set: it supports set operations. To find the keys two dictionaries have in common, for example, you do not need to convert to sets first — just intersect the views (the `items()` view supports this too when its pairs are hashable; the `values()` view does not):
+
+```python
+a = {'x': 1, 'y': 2}
+b = {'y': 3, 'z': 4}
+print(a.keys() & b.keys())  # Output: {'y'} — keys present in both dictionaries
+print(a.keys() - b.keys())  # Output: {'x'} — keys only in a
+```
+
 ### Unpacking
 
 Like lists, dictionaries can be unpacked. The double asterisk (`**`) unpacks dictionary items as keyword arguments. Assuming `my_dict = {'a': 1, 'b': 2}`, the unpacking operation `**my_dict` yields `a=1, b=2`.
@@ -295,6 +307,20 @@ dict2 = {'c': 3, 'd': 4}
 
 merged_dict = {**dict1, **dict2}
 print(merged_dict)  # Output: {'a': 1, 'b': 2, 'c': 3, 'd': 4}
+```
+
+Since Python 3.9, dictionaries also have dedicated merge operators, `|` and the in-place `|=`, which read more clearly and are now the preferred way to merge dictionaries:
+
+```python
+dict1 = {'a': 1, 'b': 2}
+dict2 = {'b': 20, 'c': 3}
+
+merged = dict1 | dict2   # a new dictionary; dict1 and dict2 are unchanged; on duplicate keys the right value wins
+print(merged)            # Output: {'a': 1, 'b': 20, 'c': 3}
+print(dict1)             # Output: {'a': 1, 'b': 2}
+
+dict1 |= dict2           # merge in place, much like dict1.update(dict2)
+print(dict1)             # Output: {'a': 1, 'b': 20, 'c': 3}
 ```
 
 We discuss dictionary unpacking extensively in the [Functions](function#variable-length-arguments) chapter.
@@ -351,6 +377,21 @@ new_dict = dict.fromkeys(keys, 0)
 print(new_dict) # {'a': 0, 'b': 0, 'c': 0}
 ```
 
+Beware a `fromkeys` trap: every key shares the same default object. If the default is a mutable object such as a list or dictionary, changing one key's value changes all of them:
+
+```python
+groups = dict.fromkeys(['a', 'b'], [])
+groups['a'].append(1)
+print(groups)  # Output: {'a': [1], 'b': [1]} — both keys share one list!
+
+# The right way: a dict comprehension gives each key its own list
+groups = {key: [] for key in ['a', 'b']}
+groups['a'].append(1)
+print(groups)  # Output: {'a': [1], 'b': []}
+```
+
+So `fromkeys` is only safe when the default is immutable, such as a number, a string, or `None`.
+
 ## Comparison of the Four Core Containers
 
 Python provides four core data containers: Lists, Tuples, Dictionaries, and Sets. Understanding their characteristics will help you select the right tool for the job. Python 3.15 adds an immutable dictionary (FrozenDict), the read-only counterpart of a dictionary (just as frozenset relates to set), which is also listed in the table below.
@@ -381,7 +422,7 @@ Python provides four core data containers: Lists, Tuples, Dictionaries, and Sets
 ## Sets
 
 A set (`set`) is an unordered collection of unique elements, matching the mathematical concept of a set. It supports operations like union, intersection, and difference. Under the hood, sets are implemented similarly to dictionaries but only contain keys.
-Each element in a set must be unique and **hashable** (immutable). Unlike mathematical sets, programming sets are mutable—you can add or remove elements after creation.
+Each element in a set must be unique and **hashable** — the same requirement as for dictionary keys. Unlike mathematical sets, programming sets are mutable—you can add or remove elements after creation.
 
 Note: If a tuple contains mutable objects (such as `(1, [2, 3])`), the tuple becomes unhashable and cannot be placed inside a set.
 
@@ -472,8 +513,9 @@ Sets are often used for their mathematical operations, including:
 * **Intersection**: The set of elements that belong to both sets, using the `intersection()` method or the `&` operator.
 * **Difference**: The set of elements that belong to the first set but not the second, using the `difference()` method or the `-` operator.
 * **Symmetric Difference**: The set of elements that are in either the first or second set, but not in both, using the `symmetric_difference()` method or the `^` operator.
-* **Subset**: Checks whether all elements of the first set are also in the second set, using the `issubset()` method.
-* **Superset**: Checks whether the first set contains all elements of the second set, using the `issuperset()` method.
+* **Subset**: Checks whether all elements of the first set are also in the second set, using the `issubset()` method or the `<=` operator; a proper subset (subset but not equal) uses `<`.
+* **Superset**: Checks whether the first set contains all elements of the second set, using the `issuperset()` method or the `>=` operator; a proper superset uses `>`.
+* **Disjoint**: Checks whether two sets share no elements at all, using the `isdisjoint()` method.
 
 Operation examples:
 
@@ -500,9 +542,16 @@ print(A ^ B)                # Output: {1, 2, 5, 6}
 
 # Subset
 print(A.issubset(B))        # Output: False
+print({1, 2} <= A)          # Output: True — {1, 2} is a subset of A
+print({1, 2} < A)           # Output: True — proper subset
 
 # Superset
 print(A.issuperset(B))      # Output: False
+print(A >= {1, 2})          # Output: True — A is a superset of {1, 2}
+
+# Disjoint
+print(A.isdisjoint({7, 8})) # Output: True — no common elements
+print(A.isdisjoint(B))      # Output: False — 3 and 4 are common
 ```
 
 Here is a more practical example. Suppose we have two lists, one of friends and one of colleagues. We need to find people who are both friends and colleagues:
@@ -521,6 +570,23 @@ common = friends_set.intersection(colleagues_set)
 
 print("People who are both friends and colleagues:", common)
 ```
+
+### Immutable Sets: frozenset
+
+Sets have an immutable counterpart, `frozenset`. Once created it cannot gain or lose elements, but it supports all the set operations above. Because it is immutable — and hashable when its elements are — a `frozenset` can be a dictionary key or an element of another set, which a plain `set` cannot:
+
+```python
+tags = frozenset(['python', 'programming'])
+# tags.add('new tag')  # AttributeError: frozenset has no add method
+
+# It can be used whole as a dictionary key
+index = {frozenset(['a', 'b']): 'entries containing both a and b'}
+print(index[frozenset(['b', 'a'])])  # Output: entries containing both a and b — order affects neither equality nor hash
+
+print(tags | {'debugging'})  # a three-element frozenset; operations on frozensets return frozensets
+```
+
+Typical uses are a fixed set of options that must not be changed by accident, or treating a group of elements as a single key. Its relationship to `set` mirrors that of `frozendict` to `dict`, introduced earlier.
 
 ## Exercises
 

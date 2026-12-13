@@ -48,6 +48,21 @@ print(sin(pi / 4))              # 输出 0.7071067811865475
 
 上面的示例程序中，sqrt() 函数、sin() 函数、常量 pi 都是在 math 库中被定义的。
 
+不过，`from math import *` 这种星号导入在正式代码中一般不推荐：它把模块里的名字一股脑倒进当前命名空间，既容易和自己定义的名字冲突，读代码时也看不出某个函数到底来自哪个模块。自己编写模块时，可以用 `__all__` 列表声明星号导入时到底导出哪些名字：
+
+```python
+# mymodule.py
+__all__ = ["hello"]   # from mymodule import * 只会导入 hello
+
+def hello(name):
+    print(f"Hello, {name}!")
+
+def _helper():        # 以下划线开头的名字默认也不会被星号导入
+    pass
+```
+
+如果模块没有定义 `__all__`，星号导入会导入所有不以下划线开头的名字。
+
 对于一些特别常用的库，我们会希望重命名导入的模块或函数，以便在当前上下文中更容易使用。我们可以使用 as 关键字重命名库或函数：
 
 ```python
@@ -167,40 +182,67 @@ my_project/
 └── main.py
 ```
 
-在这个项目的文件夹下，都有一个 ` __init__.py` 文件，这个文件可以是空的。如果文件夹下有 ` __init__.py` 文件，就表示这是一个包；否则就是一个普通文件夹，不能用来导入模块。 
+在这个项目的文件夹下，都有一个 `__init__.py` 文件，这个文件可以是空的。含有 `__init__.py` 的文件夹是一个**普通包**（regular package），导入这个包时，`__init__.py` 里的代码会被执行，常用来做包的初始化、或把子模块的名字集中导出。
 
-在 main.py 中导入 mymodule.py 可通过以下方法实现：
+从 Python 3.3 起，没有 `__init__.py` 的文件夹也可以被导入，称为**命名空间包**（namespace package）：它允许同一个包的组成部分分散在搜索路径的多个目录下，主要用于大型项目拆分和插件式扩展。初学者写自己的项目时，仍建议每个包目录都放上 `__init__.py`：一是明确表示“这是一个包”，避免和普通文件夹混淆；二是需要初始化代码或控制导出名字时有地方可写；三是很多工具对普通包的支持更可预期。只有确实需要把一个包拆到多处时，才考虑命名空间包。
+
+在 main.py 中导入 mymodule.py，可以使用相对导入（以 `.` 开头，表示“当前包内”）：
 
 ```python
-# main.py
-import modules.mymodule
+# my_project/main.py
+from .modules import mymodule
 ```
 
-在导入的时候，每一层级文件夹或文件名之间用 `.` 号分隔。
+在导入的时候，每一层级文件夹或文件名之间用 `.` 号分隔。也可以使用绝对导入，把完整的包名写出来：`import my_project.modules.mymodule`，两种写法效果相同，项目内部通常用相对导入或绝对导入保持一致即可。
 
-如果在 demo.py 中也需要导入 mymodule.py 中的内容，可以如下实现：
+如果在 demo.py 中也需要导入 mymodule.py 中的内容，相对导入要多写一个点：
 
 ```python
-# demo.py
+# my_project/demo/demo.py
+from ..modules import mymodule
+
+mymodule.hello("小明")
+```
+
+开头的点表示相对层级：一个点 `.` 是当前包，两个点 `..` 是上一级包，如果需要从更上层的包导入，可以继续添加点，每增加一层就增加一个点。例如，要从上两级包导入，可以使用 `from ... import some_module`。但点的数量不能超过顶层包，否则会报 `attempted relative import beyond top-level package`（相对导入超出了顶层包）。
+
+注意运行方式：包含相对导入的模块不能直接用 `python my_project/demo/demo.py` 运行，因为直接运行脚本时它不属于任何包，相对导入无从谈起。必须在 `my_project` 的**父目录**下，用 `-m` 按模块名运行，让 Python 知道它在包中的位置：
+
+```bash
+# 在 my_project 的父目录下执行
+python -m my_project.demo.demo   # 运行 demo/demo.py
+python -m my_project.main        # 运行 main.py
+```
+
+如果一个包里放了 `__main__.py` 文件，还可以直接用 `python -m 包名` 运行整个包，此时执行的正是 `__main__.py` 里的代码。很多命令行工具就是这样组织的。
+
+另一种绕开包结构的做法是手动修改 `sys.path`，把项目根目录加进搜索路径，再按普通模块导入。下面的写法补全了导入语句，可以直接作为脚本运行：
+
+```python
+# my_project/demo/demo.py（sys.path 方案）
 import sys
 import os
-# 将项目根目录加入搜索路径，以便能找到 modules 包
+# 将 my_project 目录加入搜索路径，以便能找到 modules 包
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
-```
-或者使用相对路径：
+from modules import mymodule
 
-```python
-# demo.py
-from ..modules import mymodule
+mymodule.hello("小明")
 ```
 
-开头的 `..` 表示上一级目录，如果需要从更上层的目录导入，可以继续添加点 `.`，每增加一层就增加一个点。例如，要从上两级目录导入，可以使用 `from ... import some_module`。
+这种方法简单粗暴，但把路径计算写死在代码里，项目结构一变就容易失效，只适合临时脚本；正式项目请使用包加相对导入（或绝对导入），并用 `-m` 运行。
 
-注意：包含相对导入的脚本不能直接使用 python demo/demo.py 运行，必须在项目根目录下使用 python -m demo.demo 的方式运行。
+最后提醒一个常见坑：**循环导入**。如果模块 A 导入模块 B，模块 B 又反过来导入模块 A，Python 执行到一半就会拿到一个尚未定义完整的模块，轻则报 `ImportError`，重则拿到莫名其妙的半成品。遇到时通常要把共享的部分抽到第三个模块里，或把导入推迟到真正用到的函数内部。
 
 ### Python 的搜索路径
 
-默认情况下，搜索路径包括当前目录和 Python 安装目录。如果要导入的模块不在这些位置，那么需要将其所在目录添加到搜索路径中，或者将其放在一个已经在搜索路径中的目录，Python 才能找到这个模块。
+默认情况下，搜索路径 `sys.path` 大致由这几部分组成，Python 按顺序逐个查找：
+
+* **脚本所在目录**：直接运行 `python 路径/脚本.py` 时，脚本所在的目录会被放在路径最前面；用 `python -m 包.模块` 运行时，放入的是当前工作目录；进入交互式解释器时，放入的也是当前工作目录（以空字符串 `''` 表示）。所以“当前目录”并不总在搜索路径中——从别的目录运行一个脚本时，当前目录里的模块是找不到的，能找到的是脚本同目录下的模块。
+* **PYTHONPATH 环境变量**中列出的目录（见下文）。
+* **标准库目录**：Python 自带模块所在的位置。
+* **site-packages 目录**：第三方包的安装位置（见下文）。
+
+如果要导入的模块不在这些位置，那么需要将其所在目录添加到搜索路径中，或者将其放在一个已经在搜索路径中的目录，Python 才能找到这个模块。
 
 #### 临时搜索路径
 
@@ -267,7 +309,7 @@ my_module.some_function()
 
 从 ZIP 文件中导入模块可能会影响启动时间，因为 Python 需要额外处理 ZIP 归档。不过，对于已经加载到内存中的模块，性能影响可以忽略不计。ZIP 归档文件本身通常被视为只读的。这意味着你的程序无法在运行时修改 ZIP 包内的源代码，也无法在 ZIP 包内部创建新的文件（但模块代码完全可以向计算机磁盘的其他位置写入文件）。
 
-需要注意的是只有 .py 文件可以使用 ZIP 方式导入。有些模块是使用其它语言开发的，它们的模块中包含了使用其它语言编译出来的动态链接库文件，这样的模块是无法使用 ZIP 打包导入的。
+需要注意的是，ZIP 里可以放 .py 源文件，也可以只放编译好的 .pyc 字节码文件，两者都能导入。但有些模块是使用其它语言开发的，它们的模块中包含了编译出来的动态链接库文件（如 .so、.dll），这类扩展模块无法从 ZIP 中加载，这样的模块是无法使用 ZIP 打包导入的。
 
 ## 导入时运行
 
@@ -368,8 +410,22 @@ if __name__ == "__main__":
 与 Python 自带的标准库不同，第三方库在使用前需要先安装。大多数库都可以直接使用 Python 的包管理工具 pip 进行安装。比如，假设我们需要使用一个名为 qrcode 的库，它依赖于 pillow 库。在命令行终端，可以使用下面的命令进行安装：
 
 ```bash
-pip install qrcode[pil]
+python -m pip install qrcode[pil]
 ```
+
+这里推荐写 `python -m pip` 而不是光秃秃的 `pip`：它保证 pip 是装给当前这个 `python` 解释器的。机器上装了多个 Python 版本时，`pip` 命令和 `python` 命令很容易不是一对，出现“明明装了却 import 不到”的怪事。
+
+更进一步，每个项目都应该有自己的**虚拟环境**（virtual environment），把项目依赖的库和系统 Python、其它项目隔离开，避免版本互相打架：
+
+```bash
+python -m venv .venv          # 在项目目录下创建虚拟环境
+source .venv/bin/activate     # 激活（Windows 上是 .venv\Scripts\activate）
+python -m pip install qrcode[pil]
+```
+
+激活之后，`python` 和 `pip` 指的都是虚拟环境里的那一份，装的库也只进这个环境。现在很多系统（如新版 Debian/Ubuntu、Homebrew 安装的 Python）还会直接拒绝往系统 Python 里装包，报 `error: externally-managed-environment`（PEP 668 的保护机制）——这不是出错了，而是在提醒你改用虚拟环境，不要用 `--break-system-packages` 强行绕过。
+
+现代项目还常用 **uv** 这类工具统一管理 Python 版本、虚拟环境和依赖：`uv init` 创建项目（生成 `pyproject.toml` 记录项目信息和依赖），`uv add qrcode` 添加依赖并自动建好虚拟环境，`uv run main.py` 在项目环境里运行程序。依赖写在 `pyproject.toml` 里、精确版本锁定在 `uv.lock` 里，换一台机器 `uv sync` 就能还原出同样的环境。这是目前新建项目的推荐方式；理解了上面的 venv + pip 原理，再看 uv 就只是把这几步自动化了。
 
 有一些特别复杂的库，比如 pytorch，对于不同系统，不同硬件的电脑，在安装时会有一些不同配置。对于这样复杂的库，最好去它们的主页，按照说明文档的指导进行安装。
 

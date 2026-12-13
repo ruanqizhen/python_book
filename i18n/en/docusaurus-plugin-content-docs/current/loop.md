@@ -118,7 +118,7 @@ Many languages (like C) require an index variable to track loop iterations and r
 
 ```c
 for (int i=0; i<10; i++) {
-    printf(array[i]);
+    printf("%d", array[i]);
 }
 ```
 
@@ -211,6 +211,21 @@ combined = list(zip_longest(list1, list2, fillvalue="missing"))
 print(combined)  # Output: [(1, 'a'), (2, 'b'), (3, 'c'), (4, 'missing')]
 ```
 
+Sometimes, though, unequal lengths mean the program itself is wrong: a list of students and a list of scores are supposed to line up one-to-one, so a missing score means the data is broken. Rather than letting `zip()` silently truncate, make it raise an error. Since Python 3.10, `zip()` accepts a `strict=True` argument: if the iterables have different lengths, it raises `ValueError`.
+
+```python
+students = ['Alice', 'Bob', 'Charlie']
+scores = [90, 85]  # one score is missing
+
+for student, score in zip(students, scores, strict=True):
+    print(student, score)
+# Raises ValueError: zip() argument 2 is shorter than argument 1
+```
+
+When several lists are supposed to have the same length, get into the habit of adding `strict=True` so data errors surface early instead of being quietly hidden by truncation.
+
+Two related `itertools` helpers are worth knowing: `pairwise()` (since 3.10) pairs up adjacent elements, turning `[1, 2, 3]` into `(1, 2), (2, 3)`, which suits computing differences between neighbours; `batched()` (since 3.12) splits data into fixed-size chunks, so `batched(range(7), 3)` yields `(0, 1, 2), (3, 4, 5), (6,)`, which suits processing data in batches. See the [Iterators](iterator) section for details.
+
 ### The break Statement
 
 The `break` statement immediately terminates the loop. The program continues executing the statements following the loop block. This is useful for stopping a search once you locate the target element, saving execution time:
@@ -281,6 +296,19 @@ search_in_list(my_list, 3)  # Should find target value 3
 search_in_list(my_list, 6)  # Output: "Not found"
 ```
 
+One more detail about `for` loops: the loop variable still exists after the loop ends, holding its value from the last iteration (if the iterable was empty, it keeps whatever value it had before the loop). This differs from [comprehensions](comprehension), which have their own scope — their variables do not leak out:
+
+```python
+for i in range(3):
+    pass
+print(i)  # Output: 2 — the loop variable leaked out of the loop
+
+squares = [j * j for j in range(3)]
+# print(j)  # NameError: j inside the comprehension does not leak
+```
+
+Relying on a leaked loop variable makes code confusing, so avoid it; if you genuinely need a value after the loop, save it explicitly to another variable inside the loop.
+
 ## while Loop
 
 ### Basic Usage
@@ -344,6 +372,37 @@ while count < 5:
 # 2
 # 4
 # 5
+```
+
+### The while Loop with an else Clause
+
+A `while` loop can also take an `else` clause, with the same rule as `for`: the `else` block runs when the loop ends normally because its condition became `False`, and is skipped if the loop was exited with `break`.
+
+```python
+count = 3
+while count > 0:
+    print(count)
+    count -= 1
+else:
+    print("Countdown finished")  # condition became False, so else runs
+
+# Output:
+# 3
+# 2
+# 1
+# Countdown finished
+```
+
+A typical use is retrying with an attempt limit: `break` on success inside the loop, and handle "all attempts failed" in the `else` block.
+
+```python
+attempts = 0
+while attempts < 3:
+    attempts += 1
+    if try_connect():   # suppose this tries to connect and returns True on success
+        break
+else:
+    print("Still failing after 3 attempts")
 ```
 
 ### Infinite Loop

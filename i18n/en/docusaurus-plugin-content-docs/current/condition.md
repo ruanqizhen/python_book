@@ -188,7 +188,7 @@ match color:
 
 Here, the vertical bar `|` represents "Or", meaning any one of the values will match.
 
-You can match lists based on their structure and unpack their elements simultaneously:
+You can match lists based on their structure and unpack their elements simultaneously. Note that sequence patterns do not distinguish lists from tuples, whichever bracket style you write: `case [a, b]:` also matches the tuple `(1, 2)`, and `case (a, b):` also matches the list `[1, 2]` (strings and bytes are the exception — a sequence pattern never unpacks them):
 
 ```python
 match some_list:
@@ -216,7 +216,7 @@ match point:
     case (x, 0):
         print(f"Data is on the X axis: {x}")
     case (x, y):
-        print(f"Data is at a point off the axes: ({x}, {y})")
+        print(f"Data is at a point in the plane: ({x}, {y})")
     case _:
         print("Invalid data")
 ```
@@ -235,6 +235,82 @@ match value:
     case _:
         print("Input is not an integer or string")
 ```
+
+There is an ordering trap here: `bool` is a subclass of `int`, so `True` also matches `case int():`. If you need to tell booleans apart from integers, `case bool():` must come before `case int():` — written the other way round, the later branch is never reached.
+
+### Guards, Mapping Patterns, and Class Patterns
+
+A pattern can be followed by an `if` condition, called a guard. The pattern must match first, and then the guard must also hold, for the branch to run:
+
+```python
+match x:
+    case x if x > 0:
+        print("positive")
+    case x if x < 0:
+        print("negative")
+    case _:
+        print("zero")
+```
+
+Dictionaries can be matched by structure too. A mapping pattern only requires the listed keys to be present and match; extra keys are ignored, which is very handy for JSON-like data:
+
+```python
+event = {"type": "click", "x": 10, "y": 20}
+match event:
+    case {"type": "click", "x": x}:
+        print(f"Click event at x = {x}")  # extra keys such as y do not matter
+    case {"type": "key", "key": key}:
+        print(f"Key event: {key}")
+    case _:
+        print("Other event")
+```
+
+Class patterns match an object by its attributes. Besides the positional form `case Point(0, y):` (which requires the class to define `__match_args__`; `dataclass` generates it for you), the keyword form that names the attributes is more common and clearer:
+
+```python
+from dataclasses import dataclass
+
+@dataclass
+class Point:
+    x: int
+    y: int
+
+match Point(0, 5):
+    case Point(x=0, y=y):
+        print(f"Point on the Y axis, y = {y}")
+    case Point(x=x, y=y):
+        print(f"Point in the plane: ({x}, {y})")
+```
+
+### Capture Patterns vs Value Patterns: A Big Trap
+
+A bare name in a pattern, such as `case x:`, does not compare against the value of a variable `x`. It is a capture pattern: it binds the matched data to the name `x`, and it always matches. So the following is wrong:
+
+```python
+RED = 1
+color = 999
+match color:
+    case RED:            # Trap: this is not a comparison; it binds 999 to RED and always matches
+        print("red")      # this prints no matter what color is
+```
+
+To match against a constant's value, the name must contain a dot, written as an attribute. That is a value pattern. With an enum, for example, you write `case Color.RED:`, and Python compares it against the matched data:
+
+```python
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+
+match Color.GREEN:
+    case Color.RED:
+        print("red")
+    case _:
+        print("not red")  # Output: not red
+```
+
+Likewise, the underscore in `case _:` is a wildcard pattern: it matches anything without binding a name, so it is the usual catch-all branch. Remember one rule: a bare name in a pattern *catches* data; it does not compare. To compare, use a literal or a dotted name.
 
 ## Selection Without if else
 
@@ -313,7 +389,7 @@ Because of this overhead and potential side effects, avoid using tuple indexing 
 
 1. Calculate Income Tax
 
-A certain country levies personal income tax based on citizens' income. The tax is calculated as follows: if the income is less than or equal to 100,000 yuan, the tax is 10% of the income; if the income is greater than 100,000 yuan but less than 500,000 yuan, the portion below 100,000 yuan is taxed at 10%, and the portion above 100,000 yuan is taxed at 15%; if the income is greater than 500,000 yuan, the portion above 500,000 yuan is taxed at 20%. Write a program that takes a person's income as input and calculates and prints the tax payable.
+A certain country levies personal income tax based on citizens' income, using progressive brackets: the portion of income up to 100,000 yuan is taxed at 10%; the portion above 100,000 yuan and up to 500,000 yuan is taxed at 15%; the portion above 500,000 yuan is taxed at 20%. In other words, a high earner does not pay the top rate on all of their income — each bracket of income is taxed only at that bracket's rate, and the amounts are added up. For example, on an income of 600,000 yuan the tax is 100,000 × 10% + 400,000 × 15% + 100,000 × 20% = 90,000 yuan. Write a program that takes a person's income as input and calculates and prints the tax payable.
 
 2. Sort Three Numbers
 

@@ -48,6 +48,21 @@ print(sin(pi / 4))              # Output: 0.7071067811865475
 
 Using `from math import *` imports everything from the module at once. However, wildcard imports are generally discouraged in production code because they can clutter your namespace and make it hard to determine where a particular function or variable was defined.
 
+When you write a module yourself, you can use an `__all__` list to declare exactly which names a wildcard import picks up:
+
+```python
+# mymodule.py
+__all__ = ["hello"]   # from mymodule import * imports only hello
+
+def hello(name):
+    print(f"Hello, {name}!")
+
+def _helper():        # names starting with an underscore are skipped by default, too
+    pass
+```
+
+If a module does not define `__all__`, a wildcard import brings in every name that does not start with an underscore.
+
 To make code more concise or avoid namespace clashes, you can rename an imported module or function using the `as` keyword:
 
 ```python
@@ -166,40 +181,67 @@ my_project/
 └── main.py
 ```
 
-In the project's folder, there is an `__init__.py` file, which can be empty. If a folder contains an `__init__.py` file, it indicates that this is a package; otherwise, it is an ordinary folder and cannot be used for importing modules.
+Each folder in this project contains an `__init__.py` file, which may be empty. A folder with an `__init__.py` is a **regular package**: importing the package runs the code in `__init__.py`, which is often used for package initialization or for re-exporting names from submodules.
 
-Importing `mymodule.py` in `main.py` can be done as follows:
+Since Python 3.3, a folder without `__init__.py` can also be imported, as a **namespace package**: it lets one package's parts be spread across several directories on the search path, which mainly serves large split-up projects and plugin-style extensions. For your own projects, still put an `__init__.py` in every package directory: it marks the folder unambiguously as a package rather than an ordinary folder, gives initialization code and export control a home, and behaves more predictably with tooling. Reach for namespace packages only when you genuinely need one package split across locations.
+
+In `main.py`, `mymodule.py` can be imported with a relative import (starting with `.`, meaning "inside the current package"):
 
 ```python
-# main.py
-import modules.mymodule
+# my_project/main.py
+from .modules import mymodule
 ```
 
-When importing, each level of folder or file name is separated by a `.` dot.
+When importing, each level of folder or file name is separated by a `.` dot. You can equally use an absolute import that spells out the full package name, `import my_project.modules.mymodule`; the two forms are equivalent, so pick one style per project and stay consistent.
 
-If `demo.py` also needs to import content from `mymodule.py`, it can be done as follows:
+If `demo.py` also needs to import from `mymodule.py`, the relative import needs one more dot:
 
 ```python
-# demo.py
+# my_project/demo/demo.py
+from ..modules import mymodule
+
+mymodule.hello("Alice")
+```
+
+The leading dots give the relative level: one dot `.` is the current package, two dots `..` the parent package, and you can keep adding dots to go further up — `from ... import some_module` imports from two levels up, for example. But the dots must not climb past the top-level package, or Python raises `attempted relative import beyond top-level package`.
+
+Note how such modules must be run: a module containing relative imports cannot be run directly as `python my_project/demo/demo.py`, because a directly-run script belongs to no package and relative imports have nothing to be relative to. Run it by module name with `-m`, from the **parent directory** of `my_project`, so Python knows where it sits inside the package:
+
+```bash
+# run from the parent directory of my_project
+python -m my_project.demo.demo   # runs demo/demo.py
+python -m my_project.main        # runs main.py
+```
+
+If a package contains a `__main__.py` file, you can also run the whole package with `python -m package_name`; the code that executes is the one in `__main__.py`. Many command-line tools are organized this way.
+
+An alternative that sidesteps the package structure is to modify `sys.path` by hand, adding the project directory to the search path and then importing normally. Written out in full, it can be run directly as a script:
+
+```python
+# my_project/demo/demo.py (the sys.path approach)
 import sys
 import os
-# Add the project root directory to the search path so that the modules package can be found
+# Add the my_project directory to the search path so the modules package can be found
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
-```
-Or use relative paths:
+from modules import mymodule
 
-```python
-# demo.py
-from ..modules import mymodule
+mymodule.hello("Alice")
 ```
 
-The leading `..` represents the parent directory. If you need to import from a higher-level directory, you can continue adding dots `.`, adding one dot for each additional level. For example, to import from two levels up, you can use `from ... import some_module`.
+This is simple but brittle — the path arithmetic is baked into the code and breaks when the project layout changes — so keep it for throwaway scripts. For real projects, use a package with relative (or absolute) imports and run it with `-m`.
 
-Note: Scripts containing relative imports cannot be run directly using `python demo/demo.py`. They must be run from the project root directory using `python -m demo.demo`.
+Finally, a common trap: **circular imports**. If module A imports module B and B imports A back, Python ends up holding a half-initialized module, which surfaces as an `ImportError` or as mysteriously incomplete objects. The usual fixes are to move the shared parts into a third module, or to defer the import into the function that actually needs it.
 
 ### Python Search Path
 
-By default, the search path includes the current directory and the Python installation directory. If the module to be imported is not in these locations, you need to add its directory to the search path, or place it in a directory that is already in the search path, so that Python can find the module.
+By default, the search path `sys.path` is roughly made up of the following parts, searched in order:
+
+* **The script's directory**: running `python path/script.py` puts the directory containing the script at the front of the path; running `python -m package.module`, or starting the interactive interpreter, puts the current working directory there instead (shown as the empty string `''`). So the "current directory" is not always on the search path — run a script from elsewhere and modules in your current directory will not be found, while modules next to the script will.
+* The directories listed in the **PYTHONPATH** environment variable (see below).
+* The **standard library** directory, where Python's own modules live.
+* The **site-packages** directory, where third-party packages are installed (see below).
+
+If the module to be imported is not in these locations, you need to add its directory to the search path, or place it in a directory that is already in the search path, so that Python can find the module.
 
 #### Temporary Search Path
 
@@ -266,7 +308,7 @@ my_module.some_function()
 
 Importing modules from a ZIP file may affect startup time because Python needs extra processing for the ZIP archive. However, for modules that have already been loaded into memory, the performance impact is negligible. ZIP archive files themselves are generally treated as read-only. This means that your program cannot modify the source code inside the ZIP package at runtime, nor can it create new files inside the ZIP package (but the module code can certainly write files to other locations on the computer's disk).
 
-It is important to note that only `.py` files can be imported using the ZIP method. Some modules are developed using other languages and contain dynamically linked library files compiled from those languages. Such modules cannot be packaged and imported using ZIP.
+Note that a ZIP archive may contain `.py` source files or only compiled `.pyc` bytecode files; both can be imported. But some modules are developed in other languages and contain compiled dynamically linked library files (such as `.so` or `.dll`); such extension modules cannot be loaded from a ZIP archive, so those modules cannot be packaged and imported this way.
 
 ## Execution on Import
 
@@ -367,8 +409,22 @@ In addition to Python's built-in standard library, Python also has an extremely 
 Unlike Python's built-in standard library, third-party libraries need to be installed before use. Most libraries can be installed directly using Python's package management tool, pip. For example, suppose we need to use a library called `qrcode`, which depends on the `pillow` library. In the command-line terminal, you can use the following command to install it:
 
 ```bash
-pip install qrcode[pil]
+python -m pip install qrcode[pil]
 ```
+
+Prefer `python -m pip` over a bare `pip`: it guarantees the package is installed for the `python` interpreter you are actually running. With several Python versions on one machine, the `pip` and `python` commands easily belong to different installations, which produces the classic "I installed it but cannot import it" mystery.
+
+Better still, give every project its own **virtual environment**, isolating its dependencies from the system Python and from other projects so versions cannot fight each other:
+
+```bash
+python -m venv .venv          # create a virtual environment in the project directory
+source .venv/bin/activate     # activate it (on Windows: .venv\Scripts\activate)
+python -m pip install qrcode[pil]
+```
+
+Once activated, `python` and `pip` refer to the copies inside the environment, and installed packages land there only. Many systems now refuse to install into the system Python at all — recent Debian/Ubuntu and Homebrew Pythons report `error: externally-managed-environment` (the PEP 668 protection). That is not a failure; it is a prompt to use a virtual environment. Do not force your way past it with `--break-system-packages`.
+
+Modern projects often use a tool such as **uv** to manage the Python version, virtual environment, and dependencies together: `uv init` creates a project (writing `pyproject.toml`, which records the project and its dependencies), `uv add qrcode` adds a dependency and builds the environment automatically, and `uv run main.py` runs the program inside the project environment. Dependencies live in `pyproject.toml` with exact versions locked in `uv.lock`, so `uv sync` on another machine reproduces the same environment. This is the recommended way to start a new project today; once you understand venv + pip above, uv is just those steps automated.
 
 Some particularly complex libraries, such as PyTorch, may have different installation configurations for different systems and hardware. For such complex libraries, it is best to go to their homepage and follow the instructions in their documentation for installation.
 
