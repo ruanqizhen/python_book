@@ -33,8 +33,11 @@ pip install python-dotenv
 # .env 文件内容
 OPENAI_API_KEY="sk-你的OpenAI密钥..."
 DEEPSEEK_API_KEY="sk-你的DeepSeek密钥..."
+ANTHROPIC_API_KEY="sk-ant-你的Anthropic密钥..."
 
 ```
+
+还有一步千万别忘：如果项目用 Git 管理，一定要把 `.env` 写进 `.gitignore` 文件（单独一行 `.env`），否则一次 `git add .` 就可能把密钥推上 GitHub，前面所有的谨慎就都白费了。
 
 在 Python 程序中，你可以这样安全地读取它们：
 
@@ -78,12 +81,12 @@ client = OpenAI()
 
 # 3. 发送请求
 response = client.chat.completions.create(
-    model="gpt-4o",  # 指定使用的模型名称
+    model="gpt-6.2-sol",  # 指定使用的模型名称（模型名迭代很快，以官方 models 页为准）
     messages=[
         {"role": "system", "content": "你是一位精通 Python 的编程宗师，说话总是带着武侠风格。"},
         {"role": "user", "content": "请用一句话解释什么是 Python 中的列表？"}
     ],
-    temperature=0.7  # 控制回答的随机性，0 最严谨，1 最发散
+    temperature=0.7  # 控制回答的随机性，0 最严谨，数值越大越发散
 )
 
 # 4. 提取并打印 AI 的回复内容
@@ -93,14 +96,31 @@ print(response.choices[0].message.content)
 
 **代码解析：**
 
-* **`model`**：指定你要召唤的具体模型（如 `gpt-4o`, `gpt-3.5-turbo`）。
+* **`model`**：指定你要召唤的具体模型。本书写作时，OpenAI 日常首选是 `gpt-6.2-sol`，便宜快速的低档型号是 `gpt-6-luna`。要提醒的是，模型名是这本书里最容易过期的东西：旧型号会不断退役关停，写代码时请以官方 models 页上的现行名称为准，不要把某个名字当成永恒的真理。
 * **`messages`**：这是一个列表，记录了对话的上下文。其中包含不同的角色（`role`）：
 * `"system"`（系统）：这是给 AI 设置“人设”或全局背景指令的地方。
 * `"user"`（用户）：你发出的问题或指令。
 * `"assistant"`（助手）：AI 之前的回复（如果在多轮对话中，你需要把 AI 之前说过的话也加进来，帮助它记住上下文）。
 
 
-* **`temperature`**：温度参数。如果你希望它写诗写小说，可以调高（如 0.8）；如果你希望它写严格的代码或做数学题，可以调低（如 0.0）。
+* **`temperature`**：温度参数，OpenAI 的取值范围是 0 到 2。如果你希望它写诗写小说，可以调高（如 0.8）；如果你希望它写严格的代码或做数学题，可以调低（如 0.0）。不过要注意，新一代带推理（思考）能力的模型可能根本不支持这个参数，传了会被忽略甚至报错，换模型时要留意。
+
+### 两种接口：Responses 与 Chat Completions
+
+上面用的是 **Chat Completions** 接口（`client.chat.completions.create`）。它胜在简单直观，而且是各家兼容的事实标准——下一节的 DeepSeek 用的正是这种格式，所以本书以它为主线。
+
+不过也要知道，OpenAI 现在官方推荐的新入口是 **Responses API**（`client.responses.create`），新功能通常先在那里出现。它的写法更简洁，回复可以直接用 `response.output_text` 取出：
+
+```python
+response = client.responses.create(
+    model="gpt-6.2-sol",
+    instructions="你是一位精通 Python 的编程宗师，说话总是带着武侠风格。",
+    input="请用一句话解释什么是 Python 中的列表？"
+)
+print(response.output_text)
+```
+
+怎么选？只调用 OpenAI、想用最新功能，就用 Responses；想在 OpenAI、DeepSeek 和其它兼容服务之间自由切换，就用 Chat Completions。两者的核心概念（模型、消息、流式、工具调用）是相通的，学会一种，另一种看一眼文档就能上手。
 
 ## 召唤 DeepSeek：无缝平替的魅力
 
@@ -118,22 +138,26 @@ load_dotenv()
 # 初始化客户端，这次我们指定 DeepSeek 的基地地址和密钥
 client = OpenAI(
     api_key=os.getenv("DEEPSEEK_API_KEY"),
-    base_url="https://api.deepseek.com/v1"  # 将请求指向 DeepSeek 的服务器
+    base_url="https://api.deepseek.com"  # 将请求指向 DeepSeek 的服务器
 )
 
 # 发送请求的方式与 OpenAI 完全一模一样
 response = client.chat.completions.create(
-    model="deepseek-chat",  # 指定 DeepSeek 的模型名称
+    model="deepseek-flash",  # 指定 DeepSeek 的模型名称（同样以官方文档为准）
     messages=[
         {"role": "system", "content": "你是一个有用的助手。"},
         {"role": "user", "content": "Pythora 星球是什么样子的？请发挥你的科幻想象力。"}
     ],
-    stream=False
+    stream=False,
+    # 关闭思考模式（见下文说明）；不写这一行，模型会默认先思考再回答
+    extra_body={"thinking": {"type": "disabled"}}
 )
 
 print(response.choices[0].message.content)
 
 ```
+
+这里有个新变化要特别说明。DeepSeek 早期的两个模型名 `deepseek-chat`（普通对话）和 `deepseek-reasoner`（深度推理）已经退役，现在统一成一个模型（日常用 `deepseek-flash`，更强的推理与编程任务可以用 `deepseek-v4-pro`），普通还是推理，改由请求里的 **thinking（思考）开关**决定。麻烦之处在于：**思考模式默认是打开的**。如果你只是把旧代码的模型名换成新名字、什么都不改，模型每次都会先“深思熟虑”一番才开口，响应变慢，推理产生的 Token 也要计费。所以上面示例里加了 `extra_body={"thinking": {"type": "disabled"}}` 把它关掉，行为才和当年的 `deepseek-chat` 一致；反过来，遇到数学、编程这类难题时，把它打开（或干脆不写这一行）往往能换来明显更好的答案。思考时模型的心路历程会放在回复的 `reasoning_content` 字段里，与正式回答的 `content` 分开返回。
 
 *注：目前国内外许多优秀的开源模型或 API 服务（如硅基流动、Groq 等）都支持了 OpenAI 的接口格式。只要掌握了 OpenAI SDK 的用法，你就可以在各种大模型之间自由切换，这就是统一标准的魅力。*
 
@@ -151,12 +175,12 @@ from openai import OpenAI
 load_dotenv()
 client = OpenAI(
     api_key=os.getenv("DEEPSEEK_API_KEY"),
-    base_url="https://api.deepseek.com/v1"
+    base_url="https://api.deepseek.com"
 )
 
 # 注意这里添加了 stream=True
 stream = client.chat.completions.create(
-    model="deepseek-chat",
+    model="deepseek-flash",
     messages=[{"role": "user", "content": "请写一首关于 Python 程序员的打油诗。"}],
     stream=True  
 )
@@ -165,7 +189,8 @@ print("AI 正在作诗：\n")
 # 此时返回的是一个可迭代对象，我们需要用 for 循环一点点提取它的字
 for chunk in stream:
     # 每次提取生成的一个片段（可能是一个字或一个词）
-    if chunk.choices[0].delta.content is not None:
+    # 带用量统计的最后一个 chunk 可能没有 choices，先判空再取
+    if chunk.choices and chunk.choices[0].delta.content is not None:
         # 使用 print 的 end="" 确保它不会每次都换行
         print(chunk.choices[0].delta.content, end="", flush=True)
 
@@ -184,7 +209,7 @@ client = OpenAI()
 
 try:
     response = client.chat.completions.create(
-        model="gpt-4o",
+        model="gpt-6.2-sol",
         messages=[{"role": "user", "content": "你好！"}]
     )
     print(response.choices[0].message.content)
@@ -217,7 +242,7 @@ from openai import OpenAI
 load_dotenv()
 client = OpenAI(
     api_key=os.getenv("DEEPSEEK_API_KEY"),
-    base_url="https://api.deepseek.com/v1"
+    base_url="https://api.deepseek.com"
 )
 
 print("🧙‍♂️ 云端智库已连接！(输入 '退出' 结束对话)\n")
@@ -240,7 +265,7 @@ while True:
     # 4. 带着完整的记忆列表去召唤 AI
     try:
         response = client.chat.completions.create(
-            model="deepseek-chat",
+            model="deepseek-flash",
             messages=dialogue_history  # 这里的消息包含了之前所有的对话！
         )
         
@@ -263,8 +288,111 @@ while True:
 
 在这个程序中，随着你不断地聊天，`dialogue_history` 列表会变得越来越长。这会带来两个现实问题：
 
-1. **费用与限制**：AI API 是按处理的字数（Token）计费的。每次都发送海量的历史记录，不仅会让 API 调用变慢，还会迅速消耗你的额度。更何况，每个模型都有最大上下文长度的硬性限制（比如 8K、32K 或 128K 个 Token），一旦超出，云端就会报错拒收。
+1. **费用与限制**：AI API 是按处理的字数（Token）计费的。每次都发送海量的历史记录，不仅会让 API 调用变慢，还会迅速消耗你的额度。更何况，每个模型都有最大上下文长度的硬性限制（如今主流模型普遍在几十万到一百万 Token 量级，具体数字以各家官方模型页为准），一旦超出，云端就会报错拒收。
 2. **上下文腐化（Context Rot）**：即使没有超出长度限制，输入文本过长也会导致一种被称为“上下文腐化”的现象。AI 的注意力机制会被大量早期、无用的闲聊信息稀释，导致它开始遗忘最初设定的系统指令（System Prompt），或者产生逻辑混乱、答非所问的情况。
 
 因此，在 Pythora 星球开发真正的大型 AI 应用时，居民们通常会编写一些“记忆修剪”的逻辑。比如：只保留最近的 10 轮对话，将更早的对话扔掉；或者当列表长度超过一定阈值时，自动调用另一个 AI 程序，把早期的长篇大论总结成短短的一两百字，再将这篇摘要作为新的“记忆起点”。
 
+## 让回答变成数据：结构化输出
+
+到目前为止，AI 的回答都是一段自由文本，适合给人看，却不适合给程序用。如果你想把回答直接喂给后面的代码——比如从一段介绍里抽出姓名和出生年份——靠提示词“请只输出 JSON”并不可靠，模型偶尔还是会多说两句。
+
+**结构化输出（Structured Outputs）** 就是为此而生的：你先用 Pydantic 定义好想要的数据形状，模型被约束着只能按这个形状回答，SDK 还会直接帮你解析成 Python 对象：
+
+```python
+from pydantic import BaseModel
+from openai import OpenAI
+
+class Person(BaseModel):
+    name: str
+    birth_year: int
+
+client = OpenAI()
+response = client.responses.parse(
+    model="gpt-6.2-sol",
+    input="Ada Lovelace was born in London in 1815.",
+    text_format=Person,
+)
+person = response.output_parsed
+print(person.name, person.birth_year)  # Ada Lovelace 1815
+```
+
+注意结构化输出保证的是“形状正确”，不保证“内容正确”——字段齐全、类型无误，但数值对不对，仍然要靠你自己的校验。
+
+## 让模型动手：工具调用
+
+大模型再博学，也不知道今天的天气，更不能替你查数据库。**工具调用（Tool Calling）** 的思路是：你把自己写的函数“登记”给模型，模型在需要时不直接回答，而是返回一个“我要调用某函数、参数如下”的请求；你的程序真正执行函数，再把结果送回去，模型据此给出最终答复。
+
+```python
+import json
+from openai import OpenAI
+
+def get_weather(city: str) -> str:
+    # 真实应用里这里会去调用天气 API
+    return f"{city} 今天晴，25 度。"
+
+tools = [{
+    "type": "function",
+    "name": "get_weather",
+    "description": "查询某个城市今天的天气",
+    "parameters": {
+        "type": "object",
+        "properties": {"city": {"type": "string", "description": "城市名"}},
+        "required": ["city"],
+        "additionalProperties": False,
+    },
+    "strict": True,
+}]
+
+client = OpenAI()
+messages = [{"role": "user", "content": "北京今天适合出门跑步吗？"}]
+response = client.responses.create(model="gpt-6.2-sol", input=messages, tools=tools)
+
+# 模型可能要求调用工具，也可能直接回答；逐个处理它返回的条目
+for item in response.output:
+    if item.type == "function_call":
+        args = json.loads(item.arguments)
+        result = get_weather(**args)
+        messages += response.output
+        messages.append({
+            "type": "function_call_output",
+            "call_id": item.call_id,
+            "output": result,
+        })
+        response = client.responses.create(model="gpt-6.2-sol", input=messages, tools=tools)
+
+print(response.output_text)
+```
+
+记住分工：**模型只负责“决定调用什么”，真正执行函数的永远是你的代码**。这也是为什么工具的描述要写清楚——模型正是靠读描述来判断该不该调用、参数该填什么的。Chat Completions 接口同样支持工具调用，只是字段的摆放略有不同，DeepSeek 的兼容接口也支持。
+
+## 另一位云端智者：Anthropic Claude
+
+除了 OpenAI 和 DeepSeek，Anthropic 的 Claude 也是当今最强的大模型之一。它的 API 不走 OpenAI 兼容格式，有自己的一套 **Messages API**，正好可以对照着看，理解“各家接口大同小异”到底异在哪里：
+
+```bash
+pip install anthropic
+```
+
+```python
+import os
+from dotenv import load_dotenv
+from anthropic import Anthropic
+
+load_dotenv()
+client = Anthropic()  # 自动读取环境变量 ANTHROPIC_API_KEY
+
+message = client.messages.create(
+    model="claude-sonnet-5-5",  # 模型名同样迭代很快，以官方 models 页为准
+    max_tokens=1024,  # 必填：最多生成多少 Token
+    system="你是一位精通 Python 的编程宗师，说话总是带着武侠风格。",
+    messages=[
+        {"role": "user", "content": "请用一句话解释什么是 Python 中的列表？"}
+    ],
+)
+print(message.content[0].text)
+```
+
+与 OpenAI 的写法对照，有三处不同值得记住：第一，系统提示不是混在 `messages` 列表里的一条消息，而是顶层的 `system` 参数；第二，`max_tokens` 是必填项，不写会直接报错；第三，回复不是一整段字符串，而是一个**内容块列表**（`message.content`），文本块、工具调用块都装在里面，取文本要先找到对应的块。流式输出、工具调用、结构化输出这些能力 Claude 同样都有，概念和前文相通，细节查官方文档即可。
+
+至此，召唤云端智者的基本法术就齐了：选一家服务商、保管好密钥、用消息列表维护上下文，需要时再让它按结构回答、或伸手调用你的函数。剩下的，就是把你的想象力接到这颗云端的大脑上。
