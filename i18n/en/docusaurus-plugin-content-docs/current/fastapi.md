@@ -12,17 +12,17 @@ In this chapter, we will use FastAPI to build an intelligence management system 
 
 FastAPI's popularity is driven by several key features:
 
-* **High Performance**: Built on top of Starlette and Pydantic, its speed is comparable to Node.js and Go, making it one of the fastest Python web frameworks available.
+* **Fast enough**: Built on Starlette and Pydantic, it sits in the fast tier of Python web frameworks. To be honest, it does not outrun compiled-language frameworks like Go's, and bare Starlette is slightly faster still; but most web services bottleneck on database and network I/O, not on the framework, so FastAPI's speed is rarely the thing to worry about.
 * **Native Type Hint Support**: The type hints we introduced in the [Data and Variables](variable.md#type-hints) section are fully leveraged by FastAPI. Not only do they provide code autocompletion for developers, but they also enable strict automatic data validation at runtime.
 * **Auto-Generated Documentation**: Simply by declaring your routes, FastAPI automatically generates interactive, OpenAPI-compliant API documentation (via Swagger UI and ReDoc) out of the box.
 * **Native Async Support**: Full support for defining routes with `async def`, perfectly complementing [asynchronous programming](asyncio.md) mechanisms to easily handle high-concurrency scenarios.
 
 ## Installation and "Opening the Inn"
 
-To get started, install FastAPI along with Uvicorn, an asynchronous ASGI web server:
+To get started, install FastAPI. The officially recommended form includes the `standard` extras, which bring in the Uvicorn ASGI server, the command-line tools, and other usual companions:
 
 ```bash
-pip install fastapi uvicorn
+pip install "fastapi[standard]"
 
 ```
 
@@ -46,12 +46,11 @@ def read_root():
 Run the following command in your terminal to start the server:
 
 ```bash
-uvicorn main:app --reload
+fastapi dev main.py
 
 ```
 
-* `main:app` tells Uvicorn to find the `app` application instance inside the `main.py` file.
-* The `--reload` flag enables hot-reloading. Whenever you modify and save your code, the server will restart automatically so you can immediately see your changes.
+This is FastAPI's built-in development command: it starts the Uvicorn server with hot-reloading, so saving your code reloads the server automatically. The older `uvicorn main:app --reload` form from many tutorials still works (`main:app` points Uvicorn at the `app` instance in `main.py`); pick either. For production, use `fastapi run` or Uvicorn directly, with reloading off.
 
 Once launched, the terminal will output status information similar to this:
 
@@ -137,17 +136,20 @@ To handle structured inputs (like a client reporting new intelligence via an HTT
 FastAPI integrates with the **Pydantic** library to define data schemas. Pydantic models are similar to the [Data Classes (@dataclass)](class.md#data-classes-dataclass) we explored earlier; both use type hints to declare properties, but Pydantic adds robust data validation and parsing at runtime.
 
 ```python
+from typing import Annotated
+
 from fastapi import FastAPI
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="Pythora Knight Inn Intelligence System")
 
-# Define the intelligence data model
+# Define the intelligence data model. The modern style puts constraints
+# inside Annotated, keeping the type itself plain to read
 class IntelligenceReport(BaseModel):
-    reporter: str = Field(..., title="Reporter", description="The name of the knight submitting the intelligence")
-    target: str = Field(..., title="Target", description="The name of the person under investigation")
-    secret_level: int = Field(default=1, ge=1, le=5, description="Classification level (1-5)")
-    content: str = Field(..., description="Specific martial world secret content")
+    reporter: Annotated[str, Field(title="Reporter", description="The name of the knight submitting the intelligence")]
+    target: Annotated[str, Field(title="Target", description="The name of the person under investigation")]
+    secret_level: Annotated[int, Field(ge=1, le=5, description="Classification level (1-5)")] = 1
+    content: Annotated[str, Field(description="Specific martial world secret content")]
 
 @app.post("/reports/")
 def create_report(report: IntelligenceReport):
@@ -162,11 +164,67 @@ def create_report(report: IntelligenceReport):
 
 ```
 
-Here, `Field(..., ge=1, le=5)` constrains the `secret_level` integer to a value between 1 and 5 (greater than or equal to 1, less than or equal to 5). If you reload the `/docs` page, you will see that Swagger UI automatically generated a form reflecting this model schema and its validation rules.
+Here, `Field(ge=1, le=5)` constrains the `secret_level` integer to a value between 1 and 5. (The `Field(...)` form in older tutorials is a Pydantic v1 relic; FastAPI now supports only Pydantic v2, so new code should use the Annotated style above.) If you reload the `/docs` page, you will see that Swagger UI automatically generated a form reflecting this model schema and its validation rules.
+
+Request bodies get models; response bodies should too. Add a return-type annotation (or the `response_model=` argument) to a route and FastAPI will filter and validate what goes out — extra fields never leak, and the docs describe the response shape. This is one of modern FastAPI's core selling points; do not model the request and leave the response naked.
+
+## Three More Modern Essentials: Dependencies, Lifespan, and Testing
+
+Writing routes alone is not yet knowing FastAPI. These three mechanisms show up in real projects every day.
+
+**Dependency injection (`Depends`)** factors out what every endpoint must do — checking a token, obtaining a database connection, parsing pagination. A dependency is an ordinary function; the route declares it as a parameter, and FastAPI calls it first and feeds in the result:
+
+```python
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, Header, HTTPException
+
+app = FastAPI()
+
+def verify_token(x_token: Annotated[str, Header()]) -> str:
+    if x_token != "secret-token":
+        raise HTTPException(status_code=401, detail="Wrong token; the inn turns you away")
+    return x_token
+
+@app.get("/secret-intelligence")
+def secret_intelligence(token: Annotated[str, Depends(verify_token)]):
+    return {"message": "Token accepted; here is the intelligence."}
+```
+
+**Lifespan** manages application startup and shutdown: connecting to the database, loading a model — work done once at opening and undone at closing — goes in an async context manager. The `@app.on_event("startup")` form from older tutorials is deprecated; do not use it:
+
+```python
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Opening: connect, warm caches
+    print("The inn is open; the wine is warm.")
+    yield
+    # Closing: release connections
+    print("The inn closes; see you tomorrow.")
+
+app = FastAPI(lifespan=lifespan)
+```
+
+**TestClient** lets you test endpoints as if making HTTP requests, without actually starting a server — invaluable for unit tests:
+
+```python
+from fastapi.testclient import TestClient
+
+client = TestClient(app)
+
+def test_read_root():
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "Welcome" in response.json()["message"]
+```
 
 ## Asynchronous Routes and High Concurrency
 
-As discussed in the [Asynchronous Programming](asyncio.md) chapter, asynchronous execution is highly efficient for I/O-bound tasks in Python because it avoids GIL bottlenecks.
+As discussed in the [Asynchronous Programming](asyncio.md) chapter, on the default GIL build asynchronous execution is highly efficient for I/O-bound tasks in Python. (As free-threaded builds spread, that arithmetic shifts somewhat, but async's advantage for I/O-bound work remains.) Conversely, CPU-bound computation inside an async route only blocks the event loop; that work belongs in multiple processes or a task queue.
 
 FastAPI supports asynchronous route handlers out of the box. If an endpoint performs slow network requests or database queries, define it with `async def`. This allows the event loop to process other incoming requests while waiting, significantly increasing throughput:
 
@@ -194,4 +252,4 @@ Under this setup, the event loop remains unblocked, permitting the server to han
 
 ## Summary
 
-FastAPI makes web API development in Python clean, intuitive, and extremely performant. By combining type hints with Pydantic and Starlette, it automates validation, generates interactive documentation, and provides robust async execution, making it the premier choice for modern Python web services.
+FastAPI makes web API development in Python clean and intuitive. By combining type hints with Pydantic and Starlette, it automates validation, generates interactive documentation, and provides robust async execution — a premier choice for modern Python web services.

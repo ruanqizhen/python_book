@@ -13,7 +13,7 @@
 
 FastAPI 之所以备受青睐，主要归功于以下几个核心特性：
 
-* **运行极快**：基于 Starlette 和 Pydantic 构建，其底层运行性能可与 NodeJS 和 Go 媲美，是目前 Python 生态中最快的 Web 框架之一。
+* **性能足够快**：基于 Starlette 和 Pydantic 构建，在 Python Web 框架里属于快的那一档。实事求是地说，它快不过 Go 这类编译型语言的框架，裸跑 Starlette 也比它略快一点；但绝大多数 Web 服务的瓶颈在数据库和网络 I/O，不在框架本身，FastAPI 的速度完全够用，不必为性能焦虑。
 * **原生支持类型提示**：我们在[数据与变量](./variable)一节中介绍过的类型提示，在 FastAPI 中被发扬光大。它不仅能为开发者提供代码自动补全，还能在程序运行时实现严格的数据自动校验。
 * **自动生成文档**：只需编写基本的路由代码，FastAPI 就会在后台自动生成符合 OpenAPI 标准的交互式接口文档（Swagger UI）。
 * **原生支持异步**：全面支持使用 `async def` 定义路由，能够完美配合[异步编程](./asyncio)机制，轻松应对高并发场景。
@@ -22,10 +22,10 @@ FastAPI 之所以备受青睐，主要归功于以下几个核心特性：
 
 ## 安装与“客栈开张”
 
-在开始编写代码前，我们需要在本地环境中安装 FastAPI，以及一个支持异步的 ASGI Web 服务器（通常使用 `uvicorn`）：
+在开始编写代码前，我们需要在本地环境中安装 FastAPI。官方现行推荐的装法是带上 standard 附加组件，它会一并装好 ASGI 服务器 uvicorn、命令行工具等常用配件：
 
 ```bash
-pip install fastapi uvicorn
+pip install "fastapi[standard]"
 
 ```
 
@@ -49,12 +49,11 @@ def read_root():
 在命令行终端中运行以下命令以启动服务器：
 
 ```bash
-uvicorn main:app --reload
+fastapi dev main.py
 
 ```
 
-* `main:app` 表示运行 `main.py` 文件中的 `app` 实例。
-* `--reload` 参数表示开启热重载功能。在开发阶段，只要修改并保存了代码，服务器就会自动重新加载，无需手动重启。
+这是 FastAPI 自带的开发命令：它会在后台启动 uvicorn 服务器并开启热重载，修改并保存代码后服务器自动重新加载，无需手动重启。老教程里常见的 `uvicorn main:app --reload` 写法依然有效（`main:app` 表示运行 `main.py` 文件中的 `app` 实例），两种方式选一种即可；正式部署时则用 `fastapi run` 或直接用 uvicorn 并关掉热重载。
 
 运行后，终端会输出类似下面的状态信息：
 
@@ -145,17 +144,20 @@ def get_knight_by_rank(rank: int):
 FastAPI 深度集成了 **Pydantic** 库，用于定义数据模型。Pydantic 模型与之前介绍过的 [数据类（@dataclass）](./class) 类似，均依赖类型提示声明字段，但 Pydantic 提供了更为强大的数据运行时校验机制。
 
 ```python
+from typing import Annotated
+
 from fastapi import FastAPI
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="Pythora 侠客客栈情报系统")
 
-# 定义情报数据模型
+# 定义情报数据模型。现代写法把约束放进 Annotated 里，
+# 类型本身一目了然，Field 只负责补充校验规则和文档说明
 class IntelligenceReport(BaseModel):
-    reporter: str = Field(..., title="上报者", description="提交情报的侠客名号")
-    target: str = Field(..., title="目标人物", description="被调查的人物名号")
-    secret_level: int = Field(default=1, ge=1, le=5, description="机密等级 (1-5)")
-    content: str = Field(..., description="具体的江湖机密内容")
+    reporter: Annotated[str, Field(title="上报者", description="提交情报的侠客名号")]
+    target: Annotated[str, Field(title="目标人物", description="被调查的人物名号")]
+    secret_level: Annotated[int, Field(ge=1, le=5, description="机密等级 (1-5)")] = 1
+    content: Annotated[str, Field(description="具体的江湖机密内容")]
 
 @app.post("/reports/")
 def create_report(report: IntelligenceReport):
@@ -170,12 +172,68 @@ def create_report(report: IntelligenceReport):
 
 ```
 
-在上述代码中，`Field(..., ge=1, le=5)` 强制规定了 `secret_level` 字段的有效范围必须在 1 到 5 之间。此时若刷新 `/docs` 文档，可以直观地看到 FastAPI 已经为该 POST 接口生成了对应的输入表单，并将数据模型的字段属性、约束条件等完整地呈现出来。
+在上述代码中，`Field(ge=1, le=5)` 强制规定了 `secret_level` 字段的有效范围必须在 1 到 5 之间（老教程里的 `Field(...)` 是 Pydantic v1 时代的写法，FastAPI 现在只支持 Pydantic v2，新代码请用上面的 Annotated 形式）。此时若刷新 `/docs` 文档，可以直观地看到 FastAPI 已经为该 POST 接口生成了对应的输入表单，并将数据模型的字段属性、约束条件等完整地呈现出来。
 
+请求体有模型，响应体也应该有：给路由加上返回类型注解（或 `response_model=` 参数），FastAPI 就会按模型过滤和校验返回的数据，多余的字段不会被泄露出去，文档里也会写清响应长什么样。这是现代 FastAPI 的核心卖点之一，不要只给请求建模、让响应裸奔。
+
+
+## 现代 FastAPI 的另外三件套：依赖注入、lifespan 与测试
+
+只会写路由，还算不上会用 FastAPI。下面三样东西是实际项目里天天用的核心机制。
+
+**依赖注入（Depends）** 把“每个接口都要做的事”抽出来复用，比如校验令牌、拿数据库连接、解析分页参数。依赖就是一个普通函数，路由把它声明为参数，FastAPI 负责在请求进来时先调用它、把结果喂进来：
+
+```python
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, Header, HTTPException
+
+app = FastAPI()
+
+def verify_token(x_token: Annotated[str, Header()]) -> str:
+    if x_token != "secret-token":
+        raise HTTPException(status_code=401, detail="令牌不对，客栈不接待")
+    return x_token
+
+@app.get("/secret-intelligence")
+def secret_intelligence(token: Annotated[str, Depends(verify_token)]):
+    return {"message": "令牌通过，情报在此。"}
+```
+
+**lifespan** 管理应用的启动与关闭：连接数据库、加载模型这类“开张时做一次、打烊时收尾”的事，写在一个异步上下文管理器里。老教程里的 `@app.on_event("startup")` 已经弃用，不要再用：
+
+```python
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # 开张：建立连接、预热缓存
+    print("客栈开张，酒已温好。")
+    yield
+    # 打烊：释放连接
+    print("客栈打烊，明日再会。")
+
+app = FastAPI(lifespan=lifespan)
+```
+
+**TestClient** 让你不用真的启动服务器，就能像发 HTTP 请求一样测试接口，写单元测试时极其方便：
+
+```python
+from fastapi.testclient import TestClient
+
+client = TestClient(app)
+
+def test_read_root():
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "欢迎" in response.json()["message"]
+```
 
 ## 异步路由与高并发处理
 
-如同我们在[多线程](./multithread)和[异步编程](./asyncio)章节中所讨论的，由于 GIL 的存在，Python 在处理 I/O 密集型高并发任务时，异步编程往往是更优的选择。
+如同我们在[多线程](./multithread)和[异步编程](./asyncio)章节中所讨论的，在默认的带 GIL 构建下，Python 处理 I/O 密集型高并发任务时，异步编程往往是更优的选择（free-threaded 构建普及之后这笔账会有所变化，但 async 对 I/O 密集场景的优势依然成立）。反过来，CPU 密集的计算塞进 async 路由只会堵住事件循环，那种活儿应该交给多进程或任务队列。
 
 FastAPI 原生支持异步路由。如果业务逻辑中涉及耗时的外部网络通信或数据库查询，可以直接使用 `async def` 定义路由，释放底层事件循环，从而极大提升系统的并发处理能力：
 
@@ -204,4 +262,4 @@ async def get_async_intelligence(target: str):
 
 ## 总结
 
-利用 FastAPI，我们可以用极其精简的代码构建出具备自动参数校验、自动生成文档、复杂数据模型验证以及超高性能异步并发的现代 Web 后端服务。它不仅降低了 API 开发的门槛，同时也完全具备支撑复杂系统架构的能力。
+利用 FastAPI，我们可以用极其精简的代码构建出具备自动参数校验、自动生成文档、复杂数据模型验证以及异步并发能力的现代 Web 后端服务。它不仅降低了 API 开发的门槛，同时也完全具备支撑复杂系统架构的能力。

@@ -9,8 +9,8 @@ PySpark 主要包含以下这些组件：
 * **Spark SQL**：用于执行 SQL 查询以及读取数据的库，支持多种数据格式和存储系统。
 * **DataFrame API**：提供了一个分布式数据集合，使得数据处理和分析更加直观和高效。
 * **MLlib**：用于进行机器学习的库。
-* **GraphX**：用于图形处理的库（在 PySpark 中通过第三方库如 GraphFrames 访问）。
-* **Spark Streaming**：用于实时数据流处理的库。
+* **Structured Streaming**：用于实时数据流处理的库（早年的 Spark Streaming/DStream 已被它取代，新项目不要再用）。
+* **GraphX**：用于图形处理的库，但它没有 Python API，PySpark 里只能通过第三方库 GraphFrames 间接使用，日常数据处理基本用不到。
 
 其中数据库查询是最为常用的功能，所以我们这一章主要介绍数据库查询。
 
@@ -25,7 +25,11 @@ pip install pyspark
 
 ```
 
-PySpark 与数据库连接通常是通过 JDBC（Java Database Connectivity）完成的，JDBC 是一种用于执行 SQL 操作的 Java API，可以让你从 Spark 程序中访问几乎所有的关系型数据库。Spark 本身是使用 Java 语言编写的，PySpark 只是为 Spark 包装了一层 Python 接口函数。所以在使用 PySpark 的时候，还是会调用到底层的 Java 库。所以，除了安装 PySpark 本身之外，还需要有目标数据库的 JDBC 驱动程序。例如，如果想连接到 MySQL 数据库，那么需要下载 MySQL 的 JDBC 驱动并将其放在类路径中。
+但只装这个 pip 包是跑不起来的，这是初学者最常卡住的地方。Spark 引擎本身是用 Scala 编写、运行在 JVM 上的程序，pip 包里并不带 Java 运行时；本机没有 Java，创建 SparkSession 时就会报 `JAVA_GATEWAY_EXITED` 之类的错误。Spark 4.x 要求 **Java 17 或 21**，装好之后还要把环境变量 `JAVA_HOME` 指向 JDK 的安装目录。本地练习时可以在创建会话时写明本地模式 `master("local[*]")`，表示用本机所有核心模拟一个小集群。另外提醒一句：Spark 是为大规模数据设计的，数据量小到一台机器的内存装得下时，用上一章的 pandas 就够了，不要为了用 Spark 而用 Spark。
+
+Spark 4.x 还有几个值得知道的变化：ANSI SQL 模式默认开启（比如除以零不再悄悄返回 NULL，而是直接报错，旧代码迁移时最容易在这里翻车）；Spark Connect 成为一等公民，客户端可以不带 Java、远程连到 Spark 服务上执行（还有一个不带 Java 的轻量客户端 pyspark-client）。
+
+PySpark 与数据库连接通常是通过 JDBC（Java Database Connectivity）完成的，JDBC 是一种用于执行 SQL 操作的 Java API，可以让你从 Spark 程序中访问几乎所有的关系型数据库。Spark 本身是用 Scala 编写、运行在 JVM 上的，PySpark 只是为它包装了一层 Python 接口。所以除了安装 PySpark 和 Java 之外，连接具体数据库时还需要目标数据库的 JDBC 驱动程序。例如，如果想连接到 MySQL 数据库，那么需要下载 MySQL 的 JDBC 驱动并将其放在类路径中。
 
 ### SparkSession 创建和关闭
 
@@ -52,7 +56,7 @@ spark.stop()
 
 ### 在 AWS 中使用 PySpark
 
-AWS 在很多服务中都已经集成了 PySpark，可以直接使用，非常方便。最为常用的两个服务一个是 AWS Glue；另一个是 AWS Athena。Glue 功能比较繁杂，可完成各类数据集成服务；Athena 则专注于数据查询和处理。这两个服务都提供了类似 [Jupyter Notebook](./ide) 的编程环境，并且它们内置了对 SparkSession 的管理，用户不再需要自己配置。在它们提供的编程环境中， `spark` 已经是一个直接可用的全局对象，直接调用即可。下文中的示例程序都是在 AWS Athena Notebook 中调试的。
+AWS 在很多服务中都已经集成了 PySpark，可以直接使用，非常方便。最为常用的两个服务一个是 AWS Glue；另一个是 AWS Athena。Glue 功能比较繁杂，可完成各类数据集成服务；Athena 则专注于数据查询和处理。两者都提供了类似 [Jupyter Notebook](./ide) 的编程环境，内置了对 SparkSession 的管理，在其中 `spark` 已经是一个直接可用的全局对象。但要注意 Athena 其实有两套引擎：一套是基于 Trino 的 SQL 查询引擎，一套是 Spark 引擎；只有在 Athena 的 Spark Notebook 里，`spark` 对象和 Spark SQL 才成立，普通 Athena Query 里跑的是 Trino 方言的 SQL，两者语法并不通用。下文中的示例程序都是在 AWS Athena 的 Spark Notebook 中调试的。
 
 ### 连接和打开数据库
 
@@ -121,7 +125,7 @@ student_info.join(
 
 ```
 
-直接调用 SQL 语句最大的好处是，可以直接把 SQL 语句拿到不同的环境中去执行。比如说在使用 AWS Athena 服务的时候，同样的 SQL 即可以在 Athena Notebook 程序中使用，也可以直接在 Athena Query 的交互环境中运行，可移植性非常好。不过 Spark 在执行程序的时候，是要先把 SQL 语句翻译成自身的 API 调用再执行的。用户无法控制这一翻译的过程，也许 Spark 的翻译对于某些问题并不是最优化的方式。如果直接使用 Spark API 编写程序，可以更加灵活，可以根据需求设计出最优化的程序。
+直接调用 SQL 语句的好处是直观，熟悉 SQL 的人上手快；调用 API 的好处是灵活，条件拼接、循环复用都更方便。但要澄清一个常见误解：Spark 并不会把 SQL“翻译成 API”再执行，更不存在 API 写出来的程序天生更优化。SQL 和 DataFrame API 最终都交给同一个 Catalyst 优化器，生成等价的执行计划，性能没有系统性的差别。选哪种写法，纯粹是可读性和可维护性的问题。另外也别指望把 Spark SQL 原样搬到 Athena Query 里跑：Athena 的 SQL 引擎是 Trino 方言，和 Spark SQL 并不通用，搬过去多半要改。
 
 ## 基本操作
 
@@ -315,9 +319,9 @@ deduplicated_df = df.dropDuplicates(["employee_id"])
 
 ## 用户自定义函数
 
-PySpark 以及 SQL 语言内置的功能都是非常有限的，在大多数实际应用中，我们都需要编写一些用户自定义函数（User Defined Functions 缩写 UDF）来扩展功能。
+先把顺序说对：PySpark 和 SQL 的内置函数其实相当丰富，**UDF（User Defined Functions，用户自定义函数）应该是最后手段，而不是常规武器**。Python UDF 会让数据逐行序列化、绕开 Catalyst 优化器，性能往往差一个数量级；能用内置函数拼出来的，就不要写 UDF。实在需要自定义逻辑时，也优先考虑基于 Arrow 的 pandas_udf（整批数据一起传，快的得多）。下面用一个小例子演示 UDF 的写法，目的是让你认识它，而不是鼓励你常用它。
 
-比如我们在查询一个数据库的时候，希望将“name”字符串中的姓和名顺序颠倒，并按照“姓·名”的格式显示。虽然 PySpark 内置函数中没有这个功能，但是，我们可以创建一个 UDF 实现这一功能。之后就可以在每一次查询中都调用这个功能了。创建 PySpark UDF 的方法非常简单，给一个普通的 Python 函数添加上 `@udf` [装饰器](./decorator) 就可以把它定义为一个 UDF。
+比如我们希望将“name”字符串中的姓和名顺序颠倒，并按照“姓·名”的格式显示。其实这个需求用内置的 `split`、`concat_ws` 等函数就能拼出来，这里纯粹为了演示，改用 UDF 实现。创建 PySpark UDF 的方法非常简单，给一个普通的 Python 函数添加上 `@udf` [装饰器](./decorator) 就可以把它定义为一个 UDF。
 
 下面是实现这一功能的演示代码
 
@@ -332,7 +336,12 @@ df = spark.createDataFrame(data=data, schema=columns)
 
 @udf(returnType=StringType())               # 使用 @udf 装饰器需要指定函数返回值的数据类型
 def format_name(name):                      # 首先定义 udf 的函数名，然后实现具体功能
-    first_name, last_name = name.split()
+    if not name:                            # 防御 null 和空字符串，否则整批任务会崩
+        return name
+    parts = name.split()
+    if len(parts) < 2:                      # 只有一个词时原样返回，不要硬拆
+        return name
+    first_name, last_name = parts[0], parts[-1]
     return f"{last_name}·{first_name}"
 
 # 程序对 name 数据调用了两个函数，initcap 实现的单词首字母大写，udf format_name 调整了显示格式
@@ -360,7 +369,12 @@ df.show(truncate=False)
 ```python
 # 注册原始 Python 函数，避免双重包装已装饰的 UDF
 def format_name_py(name):
-    first_name, last_name = name.split()
+    if not name:
+        return name
+    parts = name.split()
+    if len(parts) < 2:
+        return name
+    first_name, last_name = parts[0], parts[-1]
     return f"{last_name}·{first_name}"
 
 spark.udf.register("format_name", format_name_py, StringType())
@@ -426,21 +440,26 @@ spark.sql("""
 # 缓存到内存（默认存储级别）
 df.cache()
 
-# 带序列化的内存缓存（减少内存占用）
+# 内存放不下时溢写到磁盘（注意：这个级别并不序列化）
 from pyspark import StorageLevel
 df.persist(StorageLevel.MEMORY_AND_DISK)
+
+# 带序列化的版本是 MEMORY_AND_DISK_SER，更省内存但读时要反序列化
+# df.persist(StorageLevel.MEMORY_AND_DISK_SER)
 
 # 释放缓存
 df.unpersist()
 
 ```
 
+还有一点容易误会：`cache()` 和 `persist()` 都是惰性的，调用时并不会真的把数据算出来存好，要等到第一次触发 action（如 `show`、`count`）时才生效。所以“缓存了却没变快”，常常是因为后面根本没有第二次用到这份数据。
+
 ### 分区优化
 
-合理设置分区数可显著提升并行处理效率：
+合理设置分区数可显著提升并行处理效率。不过先说顺序：Spark 3.0 起有自适应查询执行（AQE），会自动合并过小的 shuffle 分区，默认就是开启的。先确认 AQE 在工作，再考虑手动调分区数，不要一上来就抄一个魔法数字：
 
 ```python
-# 调整 shuffle 分区数（默认200）
+# 手动调整 shuffle 分区数（默认200）；有了 AQE 自动合并，这通常是最后的手段
 spark.conf.set("spark.sql.shuffle.partitions", "100")
 
 # 对已有 DataFrame 重新分区
@@ -452,9 +471,9 @@ df.write.partitionBy("country") \
 
 ```
 
-### 广播变量
+### 广播连接
 
-当需要在小数据集与大表进行连接操作时，使用广播变量可避免数据倾斜：
+先分清两个容易混淆的概念：**广播变量**（`spark.sparkContext.broadcast(...)`）是把一个只读的 Python 对象分发到每个执行器，适合传查找表、配置之类的小数据；**广播连接**则是连接时把小表整表广播到每个节点，避免大表为对齐键而做昂贵的 shuffle。下面演示的是后者。它解决的是 shuffle 开销，不是数据倾斜——倾斜要靠 salting、AQE 的倾斜处理等别的手段。
 
 ```python
 from pyspark.sql import functions as F

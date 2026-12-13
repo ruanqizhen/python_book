@@ -158,7 +158,9 @@ if __name__ == "__main__":
 如果程序保存在文件中，最简单的方式是让程序读取自己所在的文件，然后把它打印出来：
 
 ```python
-print(open(__file__).read())
+with open(__file__, encoding='utf-8') as f:  # 用 with 确保文件读完就关
+    print(f.read())
+# 注意：__file__ 只在以文件方式运行时存在，在 REPL 里交互输入没有这个变量
 ```
 
 如果程序只在内存中，或者不可以调用文件读写函数，那么可以采用 Quine 算法，也叫“自产生程序”。它是以美国哲学家奎恩（Willard Van Orman Quine）命名的算法。它的工作原理大致如下：
@@ -263,8 +265,8 @@ def get_block_numbers(position, grid):
 
 def get_possible_numbers(position, grid):
     """返回当前位置，可以填写的所有数字"""
-    if sudoku_puzzle[position[0]][position[1]] > 0:
-        return {sudoku_puzzle[position[0]][position[1]]}
+    if grid[position[0]][position[1]] > 0:
+        return {grid[position[0]][position[1]]}
 
     row_numbers = set(grid[position[0]])
     col_numbers = set(row[position[1]] for row in grid)
@@ -332,8 +334,8 @@ def get_block_numbers(position, grid):
 
 def get_possible_numbers(position, grid):
     """返回当前位置，可以填写的所有数字"""
-    if sudoku_puzzle[position[0]][position[1]] > 0:
-        return [sudoku_puzzle[position[0]][position[1]]]
+    if grid[position[0]][position[1]] > 0:
+        return [grid[position[0]][position[1]]]
 
     row_numbers = set(grid[position[0]])
     col_numbers = set(row[position[1]] for row in grid)
@@ -360,7 +362,7 @@ def solve_sudoku(position_index, grid):
         if solve_sudoku(position_index + 1, grid):
             return True
 
-    grid[position[0]][position[1]] = sudoku_puzzle[position[0]][position[1]]
+    grid[position[0]][position[1]] = sudoku_puzzle[position[0]][position[1]]  # 回溯：恢复成题目给定的初始值（这里读原题是对的）
     return False
 
 
@@ -379,17 +381,17 @@ solve_sudoku(0, solution)
 第一种方法是简化的解法，逻辑简单易懂，能够处理大部分题目。这个算法首先考虑两个数字，通过加减乘除得到最多 6 个结果，然后递归地增加一个数字，得到所有三个数字的结果，再递归增加一个数字，得到所有 4 个数字的可能结果。如果其中有结果是 24，那么问题就解决了。然而，这种递归方法遗漏了一种情况，即 4 个数字必须先两两计算，然后再得到最终结果，例如 (1+2)*(1+7)。其程序代码如下：
 
 ```python
-from typing import List, Callable, Dict, Optional
+from collections.abc import Callable
 
 # 定义运算符和所对应的运算的 Lambda 函数（逆向求解用）
-Operators: Dict[str, Callable[[float, float], Optional[float]]] = {
+Operators: dict[str, Callable[[float, float], float | None]] = {
     "+": lambda a, t: t - a,
     "-": lambda a, t: a - t,
     "*": lambda a, t: t / a if a != 0 else None,
     "/": lambda a, t: a / t if t != 0 else None,
 }
 
-def calculate(numbers: List[int], target: float, message: str = ''):
+def calculate(numbers: list[int], target: float, message: str = ''):
     if len(numbers) == 1:
         if numbers[0] == target:
             # 动态计算需要的右括号数量，避免硬编码
@@ -415,7 +417,6 @@ calculate([3, 3, 8, 8], 24)
 
 ```python
 from copy import deepcopy
-from typing import List
 from math import nan
 
 # Define basic operators
@@ -441,12 +442,12 @@ def print_result(a_value: float, a_string: str, b_value: float, b_string: str):
             print(f"{b_string} {operator} {a_string}")
 
 # Function to generate all 1-3 groups of numbers
-def all_1_3_groups(numbers: List[int]):
+def all_1_3_groups(numbers: list[int]):
     # 使用 list 而非 dict，避免重复数字时键覆盖导致分组丢失（如 [1,2,1,7]）
     return [(numbers[i], numbers[:i] + numbers[i+1:]) for i in range(len(numbers))]
 
 # Function to generate all 2-2 groups of numbers
-def all_2_2_groups(numbers: List[int]):
+def all_2_2_groups(numbers: list[int]):
     return [
         [(numbers[0], numbers[1]), (numbers[2], numbers[3])],
         [(numbers[0], numbers[2]), (numbers[1], numbers[3])],
@@ -463,7 +464,7 @@ def process_2_operands(a_value: float, a_string: str, b_value: float, b_string: 
     return results
 
 # Function to process three operands and return results
-def process_3_operands(numbers_3: List[int]):
+def process_3_operands(numbers_3: list[int]):
     results = []
     for num in set(numbers_3):
         numbers = deepcopy(numbers_3)
@@ -474,7 +475,7 @@ def process_3_operands(numbers_3: List[int]):
     return results
 
 # Function to process four operands and print results
-def process_4_operands(numbers: List[int]):
+def process_4_operands(numbers: list[int]):
     for num, others in all_1_3_groups(numbers):
         results_3_operands = process_3_operands(others)
         for result_3 in results_3_operands:

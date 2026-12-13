@@ -18,6 +18,15 @@ import pandas as pd
 
 In the example code below, some import statements are omitted. You will need to add them yourself when testing.
 
+### First, the version: two big changes in pandas 3.0
+
+This chapter follows pandas 3.x. Version 3.0 (released in early 2026) changed two defaults, and they are exactly where old tutorials stop matching your screen:
+
+1. **The default string type changed.** String columns used to report dtype `object`; since 3.0 they use a dedicated `str` type. If an old example shows `dtype: object` and your run shows `str`, you did nothing wrong.
+2. **Copy-on-Write is now the only mode.** Slicing a DataFrame and modifying the slice never modifies the original. Consequently, chained assignment like `df[df['Age'] > 25]['Name'] = '...'` never takes effect (it edits a temporary copy), and the once-famous `SettingWithCopyWarning` is gone — the write now silently does nothing. To modify data, do it in one step: `df.loc[df['Age'] > 25, 'Name'] = '...'`.
+
+Accordingly, examples in this chapter use the **assignment style** (`df = df.dropna()`) rather than the old `inplace=True`. `inplace` is not deprecated, but it fights the Copy-on-Write mental model and silently fails in chains, so new code should avoid it. Datetime columns also no longer default to nanosecond resolution since 3.0; the precision you read in is the precision you keep.
+
 ## DataFrame Data Structure
 
 In Pandas, the most central and widely used data structure is the `DataFrame`. A `DataFrame` is a two-dimensional, tabular data structure that is conceptually similar to an Excel spreadsheet or a relational database table. It represents data in rows and columns, where different columns can hold different data types (such as integers, floats, strings, and booleans). We frequently use DataFrames to load, inspect, and manipulate data from databases or flat files like CSV and TSV.
@@ -63,7 +72,7 @@ b  Jane   21
 c   Bob   19
 ```
 
-We can also use the `set_index` method to set one or more columns as the index. For example, `df.set_index('Name', inplace=True)` will set the `Name` column as the index, and the data becomes:
+We can also use the `set_index` method to set one or more columns as the index. For example, `df = df.set_index('Name')` will set the `Name` column as the index, and the data becomes:
 
 ```
       Age
@@ -82,7 +91,7 @@ import pandas as pd
 
 # Define column names and data types
 data_types = {
-    'Name': 'object',
+    'Name': 'str',  # since pandas 3.0 the default string type is str (older versions showed object)
     'age': 'int64',
 }
 
@@ -123,7 +132,7 @@ Here are some of the most useful attributes and methods for inspecting a `DataFr
 
 Pandas also provides other data structures, though they are used less frequently than `DataFrame`. We will only briefly highlight the `Series` object:
 
-A `Series` is a one-dimensional labeled array capable of holding any data type. It represents a single column of data. Like a `DataFrame`, it has an index that allows for label-based lookup. While a `Series` is size-immutable (its length cannot be changed once created), its values are mutable and can be modified in place.
+A `Series` is a one-dimensional labeled array capable of holding any data type. It represents a single column of data. Like a `DataFrame`, it has an index that allows for label-based lookup. In everyday use you can treat a `Series` as a fixed-length column. Technically, assigning with a new label (e.g. `s['f'] = 11`) does extend it, but for combining data `pd.concat` states your intent far more clearly.
 
 ```python
 import pandas as pd
@@ -203,7 +212,7 @@ pip install pandas openpyxl
 pip install pandas xlrd
 ```
 
-Once installed, you can use `read_excel()` and `to_excel()` to handle `.xls` and `.xlsx` files. Their arguments are very similar to those of the CSV methods, with the addition of the `sheet_name` parameter (which specifies the target worksheet and defaults to `'Sheet1'`):
+Once installed, you can use `read_excel()` and `to_excel()` to handle `.xls` and `.xlsx` files. Their arguments are very similar to those of the CSV methods, with the addition of the `sheet_name` parameter for choosing a worksheet. Note the two defaults differ: `read_excel` defaults to `sheet_name=0`, reading the first sheet regardless of its name; only `to_excel` names the sheet it writes `'Sheet1'`. So for a file whose first sheet is not called Sheet1, omitting the argument is correct and passing `sheet_name='Sheet1'` is what would fail:
 
 ```python
 import pandas as pd
@@ -231,7 +240,7 @@ The program above writes the DataFrame data to an Excel file, and then reads the
 To connect Pandas to databases, install the database connector libraries first:
 
 ```sh
-pip install sqlalchemy pymysql pyhive
+pip install sqlalchemy pymysql
 ```
 
 Pandas provides `read_sql()`, `read_sql_query()`, and `read_sql_table()` to query databases. These functions require a SQLAlchemy connection engine:
@@ -243,7 +252,8 @@ from sqlalchemy import create_engine
 # Example is for SQLite database; connection string formats for other databases may differ
 engine = create_engine('sqlite:///mydatabase.db')
 
-# For Hive database, similar code: engine = create_engine('hive://hostname:port/database')
+# If the connection string contains a password, never hardcode it: read it from an environment variable, e.g. os.environ['DB_PASSWORD']
+# For Hive-style lakehouse access, skip the long-unmaintained pyhive; go through Spark or Trino connectors (see the PySpark chapter)
 ```
 
 Once the engine is created, you can query tables or run custom SQL commands:
@@ -302,7 +312,7 @@ data = {'Name': ['Arthur', 'Lancelot', 'Galahad'],
 df = pd.DataFrame(data)
 
 # Set the City column as the index
-df.set_index('City', inplace=True)
+df = df.set_index('City')
 
 # Select rows by row number
 print(df.iloc[0])      # Output the first row
@@ -368,7 +378,7 @@ data = {'Name': ['Washington', 'Jefferson', 'Lincoln'],
 df = pd.DataFrame(data)
 
 # Set the Name column as the index
-df.set_index('Name', inplace=True)
+df = df.set_index('Name')
 
 # Access an element using at
 washington_born = df.at['Washington', 'Born']
@@ -404,7 +414,7 @@ For row-by-row iteration, Pandas provides several specialized methods.
 
 #### Iterating Rows with iterrows
 
-`iterrows()` is a generator that yields an `(index, Series)` tuple for each row. It is simple but can be slow for large DataFrames because it constructs a new `Series` for each row.
+`iterrows()` is a generator that yields an `(index, Series)` tuple for each row. A word of caution first: it should be your **last resort**, not your first tool. Anything expressible as a whole-column (vectorized) operation should not be done row by row; `iterrows` is not only slow, it also coerces each row into a Series, which can turn integers into floats along the way. If you truly must iterate rows, prefer `itertuples` below.
 
 ```python
 import pandas as pd
@@ -677,7 +687,7 @@ K3  NaN  NaN   C3   D3
 
 We briefly introduced the grouping functionality of DataFrames in the [Statistics and Counting](counter#pandas-library) section. Here, we will explain the related functionality in more detail.
 
-Grouping data is done via the `groupby()` method, which partitions a `DataFrame` into groups based on key columns. You can then apply aggregation, transformation, or filtering functions to each group. The two primary arguments are `by` (the column or list of columns to group by) and `axis` (which defaults to `0` for grouping rows).
+Grouping data is done via the `groupby()` method, which partitions a `DataFrame` into groups based on key columns. You can then apply aggregation, transformation, or filtering functions to each group. The main argument is `by`, the column or list of columns to group by (a mapping or function also works). Older versions had an `axis` argument for grouping by columns; it was removed in pandas 3.0 — transpose the frame first if you need that. Also note that `groupby` defaults to `sort=True`, so results come out sorted by group key rather than in order of first appearance; pass `sort=False` to keep appearance order.
 
 Suppose we have the following DataFrame:
 
@@ -701,7 +711,7 @@ Once grouped, you can compute group-level statistics like sum, mean, max, or sta
 
 ```python
 # Calculate the average score for each name
-mean_scores = grouped.mean()
+mean_scores = grouped.mean(numeric_only=True)
 print(mean_scores)
 
 # Output:
@@ -712,6 +722,8 @@ print(mean_scores)
 # Heidi   8.25
 ```
 
+The `numeric_only=True` above is not optional decoration. Since pandas 2.0, aggregation functions default to `numeric_only=False`, meaning "average every column" — including string columns like Team — which raises a TypeError. A bare `grouped.mean()` copied from an old tutorial now fails. Either pass `numeric_only=True` or select the column you mean, `grouped['Score'].mean()`. The same trap waits in `df.mean()` and `df.median()`, as the missing-values section below shows.
+
 We can group by a combination of multiple columns, for example by `Name` and `Team`:
 
 ```python
@@ -719,7 +731,7 @@ We can group by a combination of multiple columns, for example by `Name` and `Te
 grouped = df.groupby(['Name', 'Team'])
 
 # Calculate the average score for each name
-mean_scores = grouped.mean()
+mean_scores = grouped.mean(numeric_only=True)
 print(mean_scores)
 
 # Output:
@@ -908,17 +920,17 @@ The simplest way to handle missing values is to drop them:
 
 ```python
 # Delete rows containing missing values
-df.dropna(axis=0, inplace=True)
+df = df.dropna(axis=0)
 
 # Delete columns containing missing values
-df.dropna(axis=1, inplace=True)
+df = df.dropna(axis=1)
 ```
 
 If dropping data is not an option, you can fill in missing values using `.fillna()`. You can fill them with a static default value, or dynamically using the column's mean or median:
 
 ```python
-df.fillna(df.mean(), inplace=True)    # Fill with the mean
-df.fillna(df.median(), inplace=True)  # Fill with the median
+df = df.fillna(df.mean(numeric_only=True))    # Fill with the mean (see numeric_only in the grouping section)
+df = df.fillna(df.median(numeric_only=True))  # Fill with the median
 ```
 
 ### Removing Duplicate Data
@@ -1040,10 +1052,10 @@ df = pd.DataFrame({
 })
 
 # Rename a single column
-df.rename(columns={'A': 'a'}, inplace=True)
+df = df.rename(columns={'A': 'a'})
 
 # Rename multiple columns
-df.rename(columns={'B': 'b', 'a': 'alpha'}, inplace=True)
+df = df.rename(columns={'B': 'b', 'a': 'alpha'})
 ```
 
 You can also assign a complete list of names directly to the `.columns` attribute:
@@ -1057,7 +1069,7 @@ This method is convenient when you know all the column names and want to replace
 Alternatively, you can use `.set_axis()` to rename columns or index labels:
 
 ```python
-df = df.set_axis(['new_name1', 'new_name2'], axis=1, inplace=False)
+df = df.set_axis(['new_name1', 'new_name2'], axis=1)
 ```
 
 ### Data Sorting
@@ -1081,3 +1093,12 @@ df_sorted = df.sort_values(by='A')
 # Sort by multiple columns, ascending by column 'A' and descending by column 'B'
 df_sorted = df.sort_values(by=['A', 'B'], ascending=[True, False])
 ```
+
+## Modern Data Exchange: Parquet, Polars, and DuckDB
+
+Finally, a word on where pandas sits in today's data ecosystem, lest you conclude that tabular data means CSV and pandas only.
+
+For file formats, **Parquet** is now the default for exchanging data: columnar storage with embedded types and compression, far faster than CSV in both directions, and no "numbers came back as strings" surprises. pandas supports it directly — `df.to_parquet('data.parquet')` and `pd.read_parquet('data.parquet')` (via pyarrow, installed separately). Prefer it for sharing data and for intermediate results; keep CSV for small files a human needs to eyeball.
+
+There are newer tools, too. **Polars** is a Rust-built DataFrame library: fast, memory-efficient, and its expression-based API forces whole-column operations, giving you no opportunity to iterate row by row. **DuckDB** is an embedded analytical database that runs SQL directly over Parquet and CSV files, ideal when a file is huge and you only need a few columns. Neither simply replaces pandas: pandas has the deepest ecosystem and the smoothest handoff to plotting and machine-learning libraries, so it remains the default. Reach for Polars or DuckDB when data outgrows pandas or when SQL-over-files fits the job. All three exchange data through Parquet and Arrow, so switching costs stay low.
+
