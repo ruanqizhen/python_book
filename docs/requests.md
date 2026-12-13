@@ -8,7 +8,7 @@
 
 ## 安装 requests
 
-首先，在终端中使用 `pip` 安装：
+首先，在终端中安装（虚拟环境与 uv 的约定见[无所不能](all_powerful#install)，用 uv 的话把下面换成 `uv add requests`）：
 
 ```bash
 pip install requests
@@ -18,13 +18,13 @@ pip install requests
 
 HTTP 协议中最常见的操作是 `GET` 请求，即向服务器“获取”数据。你平时在浏览器地址栏输入网址并敲击回车，就是发起了一个 GET 请求。
 
-我们可以用 `requests.get()` 轻松模拟这个过程。假设我们要请求 GitHub 的公共 API：
+我们可以用 `requests.get()` 轻松模拟这个过程。假设我们要请求 GitHub 的公共 API。注意看示例里的 `timeout=10`：**从第一个示例起，我们就给每个请求带上超时时间**——服务器若是卡死不回话，没有超时的请求会让你的程序无限期挂在那里。超时与异常处理的细节，后面[网络异常处理与健壮性](#网络异常处理与健壮性)一节会细讲，这里先把习惯立起来：
 
 ```python
 import requests
 
-# 发起 GET 请求
-response = requests.get("https://api.github.com")
+# 发起 GET 请求（timeout=10 表示最多等 10 秒，超时就抛异常，而不是无限等待）
+response = requests.get("https://api.github.com", timeout=10)
 
 # 打印响应状态码（200 表示成功，404 表示未找到等）
 print(f"状态码: {response.status_code}")
@@ -54,7 +54,7 @@ params = {
 }
 
 # requests 会自动将 params 拼接到 URL 后面
-response = requests.get(url, params=params)
+response = requests.get(url, params=params, timeout=10)
 print(response.url)  # 输出: https://httpbin.org/get?q=Python&hl=zh
 ```
 
@@ -77,7 +77,7 @@ intelligence_data = {
 }
 
 # 直接传递字典给 json 参数
-response = requests.post(url, json=intelligence_data)
+response = requests.post(url, json=intelligence_data, timeout=10)
 
 print("服务器已收到，返回信息如下：")
 print(response.json())
@@ -95,12 +95,16 @@ import requests
 url = "https://httpbin.org/headers"
 # 伪装成 Chrome 浏览器
 fake_headers = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/13x.0.0.0 Safari/537.36"
 }
 
-response = requests.get(url, headers=fake_headers)
+response = requests.get(url, headers=fake_headers, timeout=10)
 print("服务器看到的 Headers：", response.json())
 ```
+
+上面 UA 里的 `Chrome/13x` 只是个示意写法：浏览器版本号更新很快，写死某个具体版本过几个月就显得可疑了。真要伪装，就打开你自己的浏览器，在地址栏输入 `chrome://version` 看一眼当前版本，照着填——以自己浏览器为准。
+
+最后说一句江湖规矩：伪装 UA 只是让请求“看起来正常”，不等于可以为所欲为。抓取之前先看一眼目标站点的 `robots.txt` 和服务条款，尊重对方的抓取规则；请求之间留一点间隔、控制好频率，别把人家的服务器当成自家后院猛敲。礼貌的爬虫才走得长远。
 
 ## 网络异常处理与健壮性
 
@@ -132,6 +136,63 @@ except requests.exceptions.HTTPError as e:
 except RequestException as e:
     print(f"发生了其他网络错误: {e}")
 ```
+
+## 进阶：Session 与自动重试
+
+前面每个请求都是“打一枪换一个地方”：每次 `requests.get()` 都重新建立连接。如果你的脚本要对同一个站点发很多次请求（抓取分页、批量调 API），这样既慢又浪费。`Session` 就是为这种场景准备的：它复用底层连接（连接池），还能统一设置 headers、cookies，后续每个请求自动带上，不必每次重复传。
+
+再配上 `urllib3` 的 `Retry` 适配器，还能让请求在遇到临时故障（限流 429、服务器 5xx）时自动退避重试，而不是直接报错退出：
+
+```python
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+
+# total=3：最多重试 3 次；backoff_factor 让重试间隔逐次拉长（退避），别把服务器敲得更狠
+retry = Retry(
+    total=3,
+    backoff_factor=0.5,
+    status_forcelist=[429, 500, 502, 503, 504],  # 遇到这些状态码才重试
+)
+
+with requests.Session() as session:
+    # 统一 headers：之后这个 session 发出的每个请求都会自动带上
+    session.headers.update({"User-Agent": "Mozilla/5.0 ... Chrome/13x.0.0.0 Safari/537.36"})
+    # 把重试策略挂到 http 和 https 两种地址上
+    session.mount("https://", HTTPAdapter(max_retries=retry))
+    session.mount("http://", HTTPAdapter(max_retries=retry))
+
+    response = session.get("https://api.github.com", timeout=10)
+    response.raise_for_status()
+    print(response.json()["rate_limit_url"])
+```
+
+两个提醒：一是 `Session` 没有“默认超时”这种东西，`timeout` 仍然要每个请求自己带；二是 `Retry` 默认只重试 GET 这类幂等请求，POST 提交了一半自动重发可能造成重复下单之类的事故，所以默认不重试是合理的，真要重试 POST 请三思后再显式配置。
+
+## 抓到 HTML 之后呢：解析与编码
+
+这一章标题里写了“Web 抓取”，但 `requests` 只负责把页面**抓回来**，从 HTML 里**抠出**你要的数据是另一门手艺，标准搭配是 BeautifulSoup（配 lxml 解析器，速度快）：
+
+```bash
+pip install beautifulsoup4 lxml
+```
+
+```python
+from bs4 import BeautifulSoup
+
+soup = BeautifulSoup(response.text, "lxml")
+# 用 CSS 选择器定位元素，再取它的文本或属性
+for link in soup.select("a.title"):
+    print(link.get_text(strip=True), link["href"])
+```
+
+还有一个新手常踩的坑是**编码**：如果服务器没在响应头里声明字符集，`response.text` 猜错编码就会满屏乱码。这时可以先让 requests 按内容推测：`response.encoding = response.apparent_encoding`，再去读 `response.text`。
+
+## 对照一下：httpx
+
+你可能还听说过另一个 HTTP 库 `httpx`。它的 API 和 `requests` 非常像（`httpx.get(url, timeout=10)` 几乎可以直接平替），额外支持 `requests` 没有的两样东西：**异步请求**（`async with httpx.AsyncClient() as client: await client.get(...)`，适合同时发大量请求）和 **HTTP/2**。如果你的场景需要这两样，选 httpx 没错。
+
+不过选型时留意一下现状：截至 2026 年底，httpx 已转入低强度维护，社区另有 httpx2 分支在延续它的开发，新项目采用前先确认一下它的最新状态；而 `requests` 2.34 仍在正常维护，同步请求这个基本盘稳得很。本章用 requests 讲的 timeout、Session、重试这些概念，换到 httpx 里也都成立，不会白学。
 
 ## 结语
 

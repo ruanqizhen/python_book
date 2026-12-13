@@ -10,7 +10,7 @@ Python 中有几个常用的与时间相关的库，它们各有侧重：
 * **datetime**：最常用的模块，提供了日期（date）、时间（time）、日期时间（datetime）和时间间隔（timedelta）等对象，接口更加面向对象，易于使用。
 * **calendar**：专门处理日历相关操作，比如打印月历、判断闰年等。
 * **zoneinfo**（Python 3.9+）/ **pytz**：用于处理复杂的时区问题。`zoneinfo` 是 Python 3.9 加入标准库的现代方案，而 `pytz` 是老牌的第三方库。
-* **dateutil**：这是一个强大的第三方库（需要 `pip install python-dateutil`），它可以解析各种稀奇古怪的时间字符串，并支持相对时间的计算（如“下个月的今天”）。
+* **dateutil**：这是一个强大的第三方库（需要 `pip install python-dateutil`，安装方式见[无所不能](all_powerful#install)的约定），它可以解析各种稀奇古怪的时间字符串，并支持相对时间的计算（如“下个月的今天”）。
 
 ## 获取当前时间
 
@@ -45,6 +45,10 @@ print(f"今天是: {now.year}年{now.month}月{now.day}日")
 
 ```
 
+注意：不带参数的 `datetime.now()` 得到的是一个“单纯的”（naive）时间——它只知道墙上时钟显示几点，却不知道自己身处哪个时区。本章为了讲解简洁，后面还会大量这样写；但在生产代码里，请养成带时区的习惯，写成 `datetime.now(ZoneInfo("Asia/Shanghai"))` 或 `datetime.now(UTC)`（`UTC` 是 Python 3.11+ 在 `datetime` 模块里提供的现成 UTC 时区对象），具体的道理见后面[设置时区](#设置时区)一节。
+
+顺带提一个旧教程里常见的坑：`datetime.utcnow()` 看似是“获取 UTC 现在时间”，实际上它返回的同样是 naive 时间，只是数值恰好按 UTC 算，拿去和带时区的时间比较、运算就会出错。它已在 Python 3.12 中被弃用（调用会发出 `DeprecationWarning`），不要再从旧代码里抄它了——正确写法是 `datetime.now(UTC)`。
+
 ## 时间格式化和解析
 
 在处理时间时，我们经常需要在“人类可读的字符串”和“计算机可操作的时间对象”之间转换。这主要用到两个方法：`strftime`（String Format Time，转字符串）和 `strptime`（String Parse Time，解析字符串）。
@@ -74,6 +78,25 @@ print(f"解析后的时间: {dt_obj}")
 
 ```
 
+### 解析 ISO 格式字符串 (fromisoformat)
+
+实际项目里，服务器和 API 返回的时间字符串大多是 ISO 8601 格式，比如 `'2024-12-08T12:00:00+08:00'`。这种字符串不用自己拼 `strptime` 格式，直接用 `fromisoformat` 就能解析，还能自动带上时区信息：
+
+```python
+from datetime import datetime, date
+
+dt_obj = datetime.fromisoformat('2024-12-08T12:00:00+08:00')
+print(dt_obj)          # 2024-12-08 12:00:00+08:00（带时区）
+print(dt_obj.tzinfo)   # UTC+08:00
+
+# 只有日期、没有时刻的字符串，用 date.fromisoformat
+d = date.fromisoformat('2024-12-08')
+print(d)               # 2024-12-08
+
+```
+
+Python 3.11 起，`fromisoformat` 还能直接解析以 `Z` 结尾的 UTC 时间（如 `'2024-12-08T12:00:00Z'`）。简单记：**字符串是 ISO 格式就用 `fromisoformat`，格式稀奇古怪才轮到 `strptime` 手工对格式。**
+
 **常用格式化符号参考：**
 
 * `%Y`: 4位数的年份 (2024)
@@ -87,21 +110,34 @@ print(f"解析后的时间: {dt_obj}")
 
 ### 测量代码运行时间
 
-这是性能分析中最基础的操作，通常使用 `time.time()`，因为它通过读取系统时钟，开销极小。
+这是性能分析中最基础的操作。注意：**不要用 `time.time()` 来计时。** `time.time()` 读的是系统墙上时钟，它会被 NTP 校时、手动改系统时间等操作拨快甚至拨回去，测出来的耗时可能突然变大、甚至变成负数。正确工具是 `time.perf_counter()`：它读的是单调递增的高精度计时器，只保证“往前走”，专门为测量时间间隔而生（它的绝对数值没有意义，只能做差）。
 
 ```python
 import time
 
-start_time = time.time()
+start_time = time.perf_counter()
 
 # 模拟一个耗时操作
-time.sleep(1) 
+time.sleep(1)
 
-end_time = time.time()
+end_time = time.perf_counter()
 
 print(f"代码执行耗时: {end_time - start_time:.4f} 秒")
 
 ```
+
+如果要测的是一小段代码（比如比较两种写法的快慢），单次运行太短、误差太大，这时用标准库的 `timeit` 模块：它会把代码重复跑很多次再取总时间，还能自动避开一些测量干扰。
+
+```python
+import timeit
+
+# 把 sum(range(100)) 重复执行 10000 次，返回总秒数
+total = timeit.timeit("sum(range(100))", number=10000)
+print(f"平均每次耗时: {total / 10000 * 1e6:.2f} 微秒")
+
+```
+
+命令行里也能直接用：`python -m timeit "sum(range(100))"`。简单记：**测一段流程的耗时用 `perf_counter`，给小段代码做性能对比用 `timeit`，`time.time()` 只用来获取当前时间戳。**
 
 ### 时间的加减 (timedelta)
 
@@ -194,6 +230,8 @@ print(f"纽约时间: {ny_time}")
 
 ```
 
+其中 UTC 是最常用的时区，Python 3.11 起 `datetime` 模块直接提供了一个现成的 `UTC` 对象，写起来更短：`from datetime import datetime, UTC` 之后，`datetime.now(UTC)` 就等价于上面的 `datetime.now(ZoneInfo("UTC"))`。前面提醒过的生产代码习惯——`now()` 带上时区——用的正是这个写法。
+
 ### 使用 pytz (旧版/兼容)
 
 在旧版本 Python 中，或者现有项目已经依赖它的情况下，我们使用第三方库 `pytz`。
@@ -260,7 +298,8 @@ is_leap = calendar.isleap(year)
 print(f"{year} 是闰年吗? {is_leap}")
 
 # 计算某个范围内有多少个闰年
+# 注意区间是左闭右开 [2000, 2024)：包含 2000 年，不包含 2024 年本身
 leap_days = calendar.leapdays(2000, 2024)
-print(f"2000年到2024年之间有 {leap_days} 个闰年")
+print(f"2000 年（含）到 2024 年（不含）之间有 {leap_days} 个闰年")  # 输出 6
 
 ```

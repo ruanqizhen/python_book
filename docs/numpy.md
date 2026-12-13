@@ -36,14 +36,24 @@ image = Image.open("example.jpg")
 image_array = np.array(image)
 ```
 
+注意，`from PIL import Image` 里的 PIL 来自 Pillow 库，它和 NumPy 是两个独立的包，需要另外安装（安装时的包名是 pillow，导入名是 PIL）：
+
+```sh
+pip install pillow
+# 或用 uv：uv add pillow
+```
+
 使用 np.zeros，np.ones 函数可以创建特定大小的全零或全一数组：
 
 ```python
 zeros_array = np.zeros((2, 3))  # 创建一个 2x3 的零矩阵
 ones_array = np.ones((3, 4))    # 创建一个 3x4 的全一矩阵
 range_array = np.arange(10)     # 创建一个元素值从 0 到 9 的数组
-random_array = np.random.randint(0, 10, (3, 4))  # 创建一个 3x4 的矩阵，元素都是 0 到 9 的随机整数
+rng = np.random.default_rng()  # 创建随机数生成器；传入种子如 default_rng(42) 可复现结果
+random_array = rng.integers(0, 10, size=(3, 4))  # 创建一个 3x4 的矩阵，元素都是 0 到 9 的随机整数
 ```
+
+`rng.integers(low, high, size=...)` 生成 `[low, high)` 区间的随机整数，上界不包含在内。`np.random.default_rng()` 返回的 Generator 是现在推荐的随机数接口；老代码里常见的 `np.random.randint(...)`、`np.random.rand(...)` 是旧的 RandomState 接口，仅为兼容旧代码、复现旧结果而保留，新代码不要再用，分别迁移到 `rng.integers(...)`、`rng.random(...)` 即可。
 
 ### 数组形状和大小
 
@@ -133,6 +143,23 @@ print(arr[[0, 2], [1, 2]])
 # 输出 [2 9]  也就是索引了两个数 arr[0, 1] 和 arr[2, 2]
 ```
 
+### 视图与副本
+
+和列表切片会复制一份不同，NumPy 的基本切片返回的是视图（view），与原数组共享同一块内存，改视图会连原数组一起改：
+
+```python
+arr = np.array([[1, 2, 3], [4, 5, 6], [7, 8, 9]])
+row = arr[1, :]
+row[0] = 40
+print(arr)  # 第二行变成了 [40 5 6]，原数组被改了
+
+sub = arr[:2, :2].copy()  # .copy() 才是独立的副本
+sub[0, 0] = 99
+print(arr[0, 0])  # 仍是 1，改副本不影响原数组
+```
+
+`reshape` 在形状允许时通常也返回视图；而布尔索引、整数数组索引返回的是副本。拿不准时可用 `np.shares_memory(a, b)` 检查两个数组是否共享内存。需要一份互不影响的数据时，显式调用 `.copy()`，别指望切片自动复制——这是 NumPy 最常见的坑之一。
+
 ### 按条件设置值
 
 NumPy 还支持布尔索引，根据数组中元素的条件来索引：
@@ -200,9 +227,9 @@ print("\n矩阵减法 A - B:\n", subtraction)
 elementwise_multiplication = A * B
 print("\n矩阵逐元素相乘 A * B:\n", elementwise_multiplication)
 
-# 矩阵乘法（点乘）
-dot_product = np.dot(A, B)
-print("\n矩阵点乘 A dot B:\n", dot_product)
+# 矩阵乘法
+matmul_product = A @ B
+print("\n矩阵乘法 A @ B:\n", matmul_product)
 
 # 矩阵除法（元素对元素）
 elementwise_division = A / B
@@ -220,11 +247,11 @@ print("\n矩阵元素对元素除法 A / B:\n", elementwise_division)
  [[-4 -4]
  [-4 -4]]
 
-矩阵对应元素相乘 A * B（注意：这不是数学上的叉乘或矩阵乘法，只是相同位置元素两两相乘）:
+矩阵逐元素相乘 A * B:
  [[ 5 12]
  [21 32]]
 
-矩阵点乘 A dot B:
+矩阵乘法 A @ B:
  [[19 22]
  [43 50]]
 
@@ -232,6 +259,8 @@ print("\n矩阵元素对元素除法 A / B:\n", elementwise_division)
  [[0.2        0.33333333]
  [0.42857143 0.5       ]]
 ```
+
+矩阵乘法用 `@` 运算符（等价于 `np.matmul(A, B)`），这是现在的主流写法。老代码里常见的 `np.dot(A, B)` 对二维矩阵结果相同，了解即可，新代码优先用 `@`。注意 `*` 永远是逐元素相乘，不是矩阵乘法。
 
 ### 轴操作
 
@@ -318,7 +347,10 @@ signal = 0.5 * np.sign(np.sin(2 * np.pi * f * t))  # 生成方波
 
 # 快速傅立叶变换
 fft_result = np.fft.fft(signal)
-fft_freq = np.fft.fftfreq(t.shape[-1], d=1/Fs)
+fft_freq = np.fft.fftfreq(len(t), d=1/Fs)
+# fft 的原始顺序是 [0, 正频率..., 负频率...]，fftshift 把零频移到中间，频率从小到大排列
+fft_result = np.fft.fftshift(fft_result) / len(signal)  # 除以采样点数做幅值归一化
+fft_freq = np.fft.fftshift(fft_freq)
 
 # 绘图
 plt.figure(figsize=(12, 6))
@@ -344,6 +376,8 @@ plt.show()
 结果：
 
 ![](images/016.png)
+
+读频谱图时注意左右两半：横轴中间是 0 Hz，右半是正频率，左半是负频率。实信号的频谱左右对称，所以 50 Hz 的方波在 ±50 Hz 处各有一个等高的主峰，150、250 Hz 等奇次谐波处还有依次变矮的峰。幅值已除以采样点数 N 归一化，每个峰高约为该频率正弦分量振幅的一半（另一半在对称的负频率处），所以主峰约为 0.32，对应基波振幅约为 0.64。如果只画正频率那一半、又想读出真实振幅，要把非零频的峰高乘以 2。
 
 
 ## 数组广播
@@ -401,7 +435,25 @@ NumPy 支持更多种类的数值类型，比 Python 内置的类型更丰富，
 arr = np.array([1, 2, 3], dtype=np.float32)  # 创建一个float32类型的数组
 ```
 
-选择正确的数据类型对于优化性能和内存使用非常重要，特别是在处理大型数组或进行复杂数值计算时。比如在训练人工神经网络模型时，经常会把参数精度设置为 np.float16。
+选择正确的数据类型对于优化性能和内存使用非常重要，特别是在处理大型数组或进行复杂数值计算时。比如训练神经网络时，现在通常用混合精度：大部分计算用 bf16（或 float16）省显存、提速度，权重的主副本和累加保留 float32 以保精度。bf16 的指数位与 float32 相同、动态范围大，不像 float16 那样容易溢出，所以在近年新硬件上更主流；float16 的尾数更长、精度略高，仍在一些场景中使用。
+
+### 类型提升与 NEP 50
+
+NumPy 2.0 起采用 NEP 50 类型提升规则：数组与 Python 标量运算时，Python 的 int、float 是弱类型，不会把数组提升到更高精度，同类运算的结果 dtype 由数组决定：
+
+```python
+a = np.array([200], dtype=np.uint8)
+print(a * 2)          # 输出 [144]，不是 [400]
+print((a * 2).dtype)  # 输出 uint8
+```
+
+200 × 2 = 400，超过 uint8 的最大值 255，于是回绕成 400 - 256 = 144，而且不报错——这是很容易漏掉的静默错误。弱类型的好处是 float32 数组加一个 Python float 仍是 float32，不会意外升成 float64 白占内存；代价是小整数类型的溢出要自己负责。拿不准时先用 `astype` 转到更宽的类型再算，比如 `a.astype(np.int32) * 2`。两个数组之间运算仍按 dtype 的规则提升，弱的只是 Python 标量。
+
+另外，NumPy 2.0 新增了 StringDType（`np.dtypes.StringDType`），一种变长字符串 dtype。旧的字符串 dtype 如 `'<U10'` 是固定宽度的，要预先留够长度，超长的字符串赋值时会被截断；StringDType 按每个字符串的实际长度存储，不必预先定最大长度，也不会截断：
+
+```python
+names = np.array(["numpy", "a much longer name"], dtype=np.dtypes.StringDType())
+```
 
 
 ## 占位符

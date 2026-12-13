@@ -36,14 +36,24 @@ image = Image.open("example.jpg")
 image_array = np.array(image)
 ```
 
+Note that `from PIL import Image` comes from the Pillow library, a separate package from NumPy that must be installed on its own (the package is named pillow, the import name is PIL):
+
+```sh
+pip install pillow
+# or with uv: uv add pillow
+```
+
 Use `np.zeros()` and `np.ones()` to create arrays prefilled with zeros or ones of a specified shape:
 
 ```python
 zeros_array = np.zeros((2, 3))  # Create a 2x3 zero matrix
 ones_array = np.ones((3, 4))    # Create a 3x4 matrix of ones
 range_array = np.arange(10)     # Create an array with values from 0 to 9
-random_array = np.random.randint(0, 10, (3, 4))  # Create a 3x4 matrix with random integers from 0 to 9
+rng = np.random.default_rng()  # Create a random number generator; pass a seed, e.g. default_rng(42), for reproducible results
+random_array = rng.integers(0, 10, size=(3, 4))  # Create a 3x4 matrix with random integers from 0 to 9
 ```
+
+`rng.integers(low, high, size=...)` draws random integers from the interval `[low, high)`—the upper bound is excluded. The `Generator` returned by `np.random.default_rng()` is the recommended random interface today. The `np.random.randint(...)` and `np.random.rand(...)` calls common in older code belong to the legacy RandomState interface, kept only for backward compatibility and reproducing old results; new code should use `rng.integers(...)`, `rng.random(...)`, and friends instead.
 
 ### Array Shape and Size
 
@@ -133,6 +143,23 @@ print(arr[[0, 2], [1, 2]])
 # Output: [2 9]  i.e., indexing two elements: arr[0, 1] and arr[2, 2]
 ```
 
+### Views and Copies
+
+Unlike list slicing, which copies, basic NumPy slicing returns a view that shares memory with the original array—modifying the view modifies the original:
+
+```python
+arr = np.array([[1, 2, 3], [4, 5, 6], [7, 8, 9]])
+row = arr[1, :]
+row[0] = 40
+print(arr)  # The second row is now [40 5 6]; the original was changed
+
+sub = arr[:2, :2].copy()  # .copy() gives an independent copy
+sub[0, 0] = 99
+print(arr[0, 0])  # Still 1; changing the copy does not affect the original
+```
+
+`reshape` also usually returns a view when the shape allows it, while boolean indexing and integer array indexing return copies. When in doubt, `np.shares_memory(a, b)` tells you whether two arrays share memory. If you need data that can be changed independently, call `.copy()` explicitly—never assume slicing copies for you. This is one of the most common NumPy pitfalls.
+
 ### Boolean Indexing (Conditional Selection)
 
 NumPy also supports boolean indexing, which allows you to filter or select elements based on logical conditions:
@@ -200,9 +227,9 @@ print("\nMatrix subtraction A - B:\n", subtraction)
 elementwise_multiplication = A * B
 print("\nElement-wise multiplication A * B:\n", elementwise_multiplication)
 
-# Dot product (matrix multiplication)
-dot_product = np.dot(A, B)
-print("\nDot product A dot B:\n", dot_product)
+# Matrix multiplication
+matmul_product = A @ B
+print("\nMatrix multiplication A @ B:\n", matmul_product)
 
 # Element-wise division
 elementwise_division = A / B
@@ -224,7 +251,7 @@ Element-wise multiplication A * B:
  [[ 5 12]
  [21 32]]
 
-Dot product A dot B:
+Matrix multiplication A @ B:
  [[19 22]
  [43 50]]
 
@@ -232,6 +259,8 @@ Element-wise division A / B:
  [[0.2        0.33333333]
  [0.42857143 0.5       ]]
 ```
+
+Use the `@` operator for matrix multiplication (equivalent to `np.matmul(A, B)`); it is the standard spelling today. The `np.dot(A, B)` common in older code gives the same result for two-dimensional matrices—worth recognizing, but prefer `@` in new code. Note that `*` is always element-wise multiplication, never matrix multiplication.
 
 ### Axis Operations
 
@@ -318,7 +347,11 @@ signal = 0.5 * np.sign(np.sin(2 * np.pi * f * t))  # Generate a square wave
 
 # Fast Fourier Transform
 fft_result = np.fft.fft(signal)
-fft_freq = np.fft.fftfreq(t.shape[-1], d=1/Fs)
+fft_freq = np.fft.fftfreq(len(t), d=1/Fs)
+# fft returns frequencies in the order [0, positive..., negative...];
+# fftshift moves zero frequency to the center so frequencies increase left to right
+fft_result = np.fft.fftshift(fft_result) / len(signal)  # Normalize magnitudes by the number of samples
+fft_freq = np.fft.fftshift(fft_freq)
 
 # Plot
 plt.figure(figsize=(12, 6))
@@ -344,6 +377,8 @@ plt.show()
 Result:
 
 ![](images/016.png)
+
+When reading the spectrum, note the two halves: 0 Hz sits in the middle, positive frequencies are on the right, and negative frequencies on the left. The spectrum of a real signal is symmetric, so the 50 Hz square wave has an equal main peak at both +50 Hz and -50 Hz, with progressively shorter peaks at the odd harmonics (150 Hz, 250 Hz, and so on). Magnitudes are normalized by the number of samples N, so each peak is about half the amplitude of that frequency's sine component—the other half sits at the mirrored negative frequency. The main peak is therefore about 0.32, corresponding to a fundamental amplitude of about 0.64. If you plot only the positive half and want true amplitudes, double every non-zero-frequency peak.
 
 
 ## Array Broadcasting
@@ -401,7 +436,25 @@ When using NumPy, you can usually let NumPy automatically select the most approp
 arr = np.array([1, 2, 3], dtype=np.float32)  # Create an array of type float32
 ```
 
-Choosing the correct data type is critical for optimizing memory and computation speed when working with massive datasets. For example, deep learning models often use `np.float16` to reduce memory bandwidth demands during training.
+Choosing the correct data type is critical for optimizing memory and computation speed when working with massive datasets. Neural network training, for example, now typically uses mixed precision: most computation runs in bf16 (or float16) to save memory and gain speed, while the master copy of the weights and the accumulation stay in float32 for accuracy. bf16 has the same exponent width as float32 and therefore a much wider dynamic range, so it overflows far less readily than float16 and has become the mainstream choice on recent hardware; float16 has a longer mantissa and slightly better precision, so it is still used in some settings.
+
+### Type Promotion and NEP 50
+
+Since NumPy 2.0, type promotion follows NEP 50: when an array is combined with a Python scalar, Python `int` and `float` values are weakly typed and never promote the array to a higher precision—the array's dtype decides the result for same-kind operations:
+
+```python
+a = np.array([200], dtype=np.uint8)
+print(a * 2)          # Prints [144], not [400]
+print((a * 2).dtype)  # Prints uint8
+```
+
+200 × 2 = 400 exceeds the uint8 maximum of 255, so it wraps around to 400 - 256 = 144, with no error raised—a silent bug that is easy to miss. The upside of weak typing is that a float32 array plus a Python float stays float32 instead of unexpectedly widening to float64 and using more memory; the cost is that overflow in small integer types is your responsibility. When in doubt, widen first with `astype`, e.g. `a.astype(np.int32) * 2`. Operations between two arrays still promote by dtype as before; only Python scalars are weak.
+
+NumPy 2.0 also added StringDType (`np.dtypes.StringDType`), a variable-length string dtype. Older string dtypes such as `'<U10'` are fixed-width: you must reserve enough room up front, and longer strings are truncated on assignment. StringDType stores each string at its actual length, so there is no maximum to declare and nothing gets truncated:
+
+```python
+names = np.array(["numpy", "a much longer name"], dtype=np.dtypes.StringDType())
+```
 
 
 ## Syntax Placeholders and the Ellipsis
