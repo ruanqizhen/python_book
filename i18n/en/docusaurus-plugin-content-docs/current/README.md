@@ -64,6 +64,8 @@ The book is divided into five main parts:
 
 Beyond basic demonstrations, the examples in this book include a curated selection of frequently asked interview questions. This is not only to help you pass interviews, but also because these problems showcase some of the most elegant thinking in computer science.
 
+The book has been updated for the Python ecosystem of 2026: examples target Python 3.14 / 3.15 (older releases such as 3.9 and 3.10 have reached end of life and are no longer recommended), the toolchain centers on the official Python distribution plus uv, venv, and pyproject.toml, and linting/formatting is represented by Ruff.
+
 ![images/000.png](images/000.png)
 
 ## Why Write a Python Book?

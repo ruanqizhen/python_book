@@ -26,7 +26,7 @@ Data is divided into distinct types because different kinds of information requi
    * Frozenset (frozenset): An immutable version of a set.
 
 * [Mapping Type](dict):
-   * Dictionary (dict): A collection of key-value pairs where keys must be unique. E.g., `{'name': 'John', 'age': 30}`.
+   * Dictionary (dict): A collection of key-value pairs where keys must be unique. Since Python 3.7, dictionaries preserve insertion order as a guarantee of the language specification (not an implementation accident), so iteration follows the order in which keys were first added. E.g., `{'name': 'John', 'age': 30}`.
    * Frozen dictionary (frozendict, Python 3.15+): Like a dictionary, but immutable; hashable when all keys and values are hashable, so it can be used as a dictionary key.
 
 * [None Type](calculation#comparing-variable-references):
@@ -113,7 +113,7 @@ A type hint is added by placing a colon and a type name after the variable name.
 age: int = "Qizhen Ruan"
 ```
 
-While optional, type hints significantly improve code readability and allow tools like IDEs and static analyzers (such as `mypy`) to catch potential bugs before your code runs.
+While optional, type hints significantly improve code readability and allow tools like IDEs and static analyzers (such as `mypy` or `pyright`) to catch potential bugs before your code runs. Also note that since Python 3.14, annotations are evaluated lazily by default: hints on variables and functions are not computed at definition time but only resolved when actually needed, which makes forward references and self-referential types much more natural (see the [Type Hinting](type_hinting) chapter for details).
 
 #### Multiple Variable Assignment
 
@@ -159,7 +159,7 @@ x, y = y, x = z = 3, 5
 print(x, y, z)
 ```
 
-While Python allows this, mixing multiple assignments on a single line can be confusing and should generally be avoided.
+While Python allows this, mixing multiple assignments on a single line can be confusing and should generally be avoided. The answer: it prints `5 3 (3, 5)`. Chained assignment assigns the right-hand value to each target from left to right: first `x, y = (3, 5)` gives x=3, y=5; then `y, x = (3, 5)` overwrites them with y=3, x=5; finally `z = (3, 5)`. So x and y get "swapped" twice. This is a parlor trick, not a technique — understand it, never imitate it.
 
 Only use chained assignment for [immutable types](#data-mutability). Because chained variables point to the exact same object in memory, using it with mutable structures like lists can lead to side effects, where updating one variable unexpectedly modifies another.
 
@@ -271,9 +271,9 @@ Manual deletion is rarely needed in everyday programming. It is occasionally use
 
 Unlike low-level languages like C (which require manual memory management, leading to memory leaks or dangling pointers if done incorrectly), modern languages use a garbage collector to reclaim unused memory automatically. This frees you to focus on program logic.
 
-Python's memory management relies primarily on **reference counting**. The interpreter keeps track of how many active references (variables) point to an object. When an object's reference count falls to zero, its memory is instantly reclaimed.
+First, a caveat: the reference counting described below is an implementation detail of CPython (the official interpreter), not a guarantee of the Python language — other implementations may reclaim memory differently, and programs should never depend on an object being freed at a particular moment. CPython keeps track of how many references (variables, container elements, and so on) point to each object. When an object's reference count falls to zero, CPython usually reclaims its memory immediately.
 
-While Python also runs secondary garbage collection (mark-sweep) to clean up circular references, reference counting handles the bulk of memory management instantly. As a result, you rarely need to worry about memory leaks or manual cleanup unless dealing with gigabyte-scale datasets. Explicitly using `del` to delete variables is generally only done when dealing with extremely memory-intensive large data (such as loading datasets of several gigabytes) and urgently needing to free up space.
+This means `del x` merely removes the name `x` and decrements the count; it does not guarantee the data is freed right away. If another variable or container still points to the same object, it stays alive. Even at zero, circular references (two objects pointing at each other) need a periodic mark-and-sweep pass, so the timing is even less certain. The real purpose of `del` is to retire a name and express "no longer needed", not to control memory precisely. As a result, you rarely need to worry about memory leaks or manual cleanup unless dealing with gigabyte-scale datasets. Explicitly using `del` to delete variables is generally only done when dealing with extremely memory-intensive large data (such as loading datasets of several gigabytes) and urgently needing to free up space.
 
 ## Constants
 
@@ -285,6 +285,17 @@ Python does not support read-only constants natively. Instead, developers use na
 PI = 3.14159
 MAX_SIZE = 100
 ```
+
+If you want type checkers to help enforce the convention, annotate constants with `Final` to declare that the name must not be rebound:
+
+```python
+from typing import Final
+
+PI: Final = 3.14159
+MAX_SIZE: Final = 100
+```
+
+`Final` is still just a convention for humans and checkers — Python will not stop you from reassigning `PI` at runtime — but tools like mypy and pyright will flag it.
 
 Related constants can be grouped using [enumerations (Enums)](iterator#enumerations), which we introduce later.
 

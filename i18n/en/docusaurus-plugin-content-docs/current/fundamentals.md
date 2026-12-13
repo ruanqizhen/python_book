@@ -62,7 +62,7 @@ This doesn't mean languages never change. Active programming languages must evol
 
 Occasionally, language designers must make the difficult decision to break backward compatibility to fix fundamental flaws. A famous example is Python 3.0. To fix core issues with string encoding (Unicode) and clean up early design inconsistencies, Python 3 was released as a non-backward-compatible upgrade. This meant Python 2 code would not run on Python 3 without modifications. This breaking change split the ecosystem and took over a decade of migration effort for the community to transition fully.
 
-Python's design choices prioritized developer experience. It favored readability over manual memory control, flexibility over strict static typing, and development speed over raw execution performance. Today, Python is addressing these historic trade-offs by adding optional type hinting, supporting optimized C extensions, and compiling to fast machine code via third-party libraries. This balance of simplicity and extensibility has fueled Python's explosive growth across diverse industries.
+Python's design choices prioritized developer experience. It favored readability over manual memory control, flexibility over strict static typing, and development speed over raw execution performance. Today, Python is addressing these historic trade-offs by adding optional type hinting, supporting optimized C extensions, and offloading heavy computation to fast native libraries. This balance of simplicity and extensibility has fueled Python's explosive growth across diverse industries.
 
 ### Compiled Languages and Interpreted Languages
 
@@ -70,15 +70,15 @@ Programming languages, like human languages, rely on text structured by syntax r
 
 In a **compiled language**, the entire source code of the program is translated by a special program (the compiler) into machine code *before* execution, generating a standalone binary file (like an `.exe` file on Windows). C and C++ are classic compiled languages.
 
-An **interpreted language** does not generate a standalone machine-code binary. Instead, an interpreter reads and runs the source code line by line, translating and executing it on the fly. Python and JavaScript are typical interpreted languages, and their programs are often called scripts.
+An **interpreted language** does not generate a standalone machine-code binary ahead of time. Python, for example, works in two steps: the source code is first compiled into an intermediate form called bytecode, and then the Python virtual machine executes those bytecode instructions one by one. So Python does not read, translate, and run one line at a time — a whole module is compiled before execution begins (which is why a syntax error on the last line of a file is reported before the first line runs). Modern interpreters go further: the virtual machine just-in-time (JIT) compiles frequently executed hot code into machine code at runtime for extra speed. JavaScript engines have done this for years, and CPython added an experimental JIT in 3.13. Programs in interpreted languages are often called scripts.
 
 Both approaches have pros and cons. Compiled languages run extremely fast because the translation is already complete, allowing the compiler to perform global performance optimizations. However, the development cycle is slower: any change to the source code requires recompiling the entire program before you can run it.
 
-Interpreted languages have a runtime performance penalty because translating the code on the fly takes time. However, they offer unmatched development flexibility. You can test code interactively line by line, modify parts of a running program, and see changes immediately without waiting for a compile step, which drastically speeds up development.
+Interpreted languages pay a runtime performance penalty because a virtual machine executes bytecode instruction by instruction instead of running machine code directly. However, they offer unmatched development flexibility: edit the code and rerun it immediately, with no lengthy compile step, and test ideas interactively in a REPL. That drastically speeds up development.
 
-Historically, compiled languages dominated system development because interpreted environments were too slow. Today, however, that gap has shrunk. A great example is artificial intelligence: machine learning models require massive computational power, yet Python is the undisputed language of AI. Why? Because Python acts as a wrapper. The computationally intensive logic is stored in pre-compiled C/C++ libraries (such as PyTorch or TensorFlow). The Python script merely coordinates the data flow and settings, which requires very little CPU time. Thus, you get the execution speed of a compiled language with the development ease of Python.
+Historically, compiled languages dominated system development because interpreted environments were too slow. Today, however, that gap has shrunk. A great example is artificial intelligence: machine learning models require massive computational power, yet Python is the undisputed language of AI. Why? Because the heavy computation does not run as Python bytecode. The computationally intensive logic lives in modules whose cores are written in C, C++, or CUDA (such as PyTorch or TensorFlow) and execute as native machine code, often on a GPU. The Python code mainly organizes data, calls into those modules, and displays results, which takes very little CPU time. Thus, you get the execution speed of a compiled language with the development ease of Python.
 
-This optimization applies to your own modules too. When you import a custom file, Python compiles it into intermediate "bytecode" and saves it as a `.pyc` file in the `__pycache__` directory. On subsequent runs, Python loads the bytecode directly, skipping the parsing step. (Note that this speeds up program startup, but does not change execution speed once the code is running.)
+Your own modules go through the same bytecode step: when you import a custom file, Python compiles it to bytecode and caches it as a `.pyc` file in the `__pycache__` directory. On subsequent runs, Python loads the bytecode directly, skipping the parsing step. (Note that bytecode is not machine code — the virtual machine still executes it instruction by instruction — so this speeds up program startup, but does not change execution speed once the code is running.)
 
 ## The Python Programming Language
 
@@ -96,21 +96,25 @@ Its key strengths include:
 - Versatility: Covers a wide range of needs from scientific computing to web development.
 - Strong community support: Rich resources available from beginners to experts.
 
-Its main limitation is in mobile app development, where its ecosystem remains weak compared to Swift, Kotlin, or JavaScript.
+Its notable limitations are several: pure Python code runs noticeably slower than compiled languages like C or Rust; the Global Interpreter Lock (GIL) long limited multithreaded parallelism — the free-threaded (no-GIL) build introduced in 3.13 became officially supported in 3.14, but many third-party libraries are still catching up, so it will not solve everything overnight; packaging a program for users who do not have Python installed is awkward; and mobile app development support remains weak compared to Swift, Kotlin, or JavaScript. In Python's home territory — data processing, AI, web backends — most of these rarely bite, but they are worth knowing when choosing a language.
 
 ### Python Interpreters
 
-There are multiple implementations of the Python interpreter. The standard reference version is **CPython**, which is written in C and maintained by the Python Software Foundation. Other implementations include **PyScript** (running Python in browsers using WebAssembly), **Brython** (translating Python to JavaScript on the fly), **Jython** (compiling to Java bytecode), **IronPython** (integrating with the .NET framework), and **PyPy** (a high-performance interpreter using Just-In-Time compilation). Because their behaviors can differ slightly, this book uses standard CPython as its reference.
+There are multiple implementations of the Python interpreter. The standard reference version is **CPython**, written in C and maintained by the Python Software Foundation; it now even ships an optional JIT compiler of its own. Other actively maintained options include **PyPy** (known for its JIT; pure Python code often runs faster, but compatibility with CPython's C extensions is limited) and **Pyodide** (CPython compiled to WebAssembly so it runs in the browser; the PyScript mentioned earlier is built on it). History also produced **Jython** (on the JVM), **IronPython** (on .NET), and **Brython** (transpiling Python to JavaScript), but most of these have not kept up with recent Python versions for years and are best regarded as historical projects. Because implementations can differ slightly in behavior, this book uses standard CPython as its reference.
 
 ### Python Versions
 
-Python undergoes continuous development. We recommend using a modern version (such as Python 3.10 or later) for learning. You can check your installed version by running:
+Python undergoes continuous development. Since 3.9 it follows an annual release cadence: one major release every October (3.13 in October 2024, 3.14 in October 2025, 3.15 in October 2026), with bug-fix-only minor releases in between. Each major version is typically maintained for about five years and then retired — 3.9 and 3.10, for example, are already end-of-life, so tutorials or projects that require them should be treated as outdated. For learning, use the latest stable release.
+
+Changes in recent versions that beginners can feel directly include: 3.13 brought a brand-new interactive interpreter (REPL) with multiline editing, syntax highlighting, and colored error messages; 3.14 added t-strings (template strings, covered in the strings chapter), made type annotations lazily evaluated, and officially supported the free-threaded (no-GIL) build; 3.15 made UTF-8 the default encoding for file I/O, no longer following the system locale.
+
+You can check your installed version by running:
 
 ```bash
 python --version
 ```
 
-This will print your active version, e.g., `Python 3.11.2`.
+This will print your active version, e.g., `Python 3.15.0`.
 
 If you are in a Python editing environment, you can run the following Python code to view the version:
 
@@ -123,8 +127,8 @@ print(sys.version)
 This will display some more detailed version information, such as:
 
 ```
-sys.version_info(major=3, minor=11, micro=2, releaselevel='final', serial=0)
-3.11.2 (main, May  3 2023, 04:00:05) [Clang 17.0.0]
+sys.version_info(major=3, minor=15, micro=0, releaselevel='final', serial=0)
+3.15.0 (main, Oct  6 2026, 04:00:05) [Clang 17.0.0]
 ```
 
 In addition to the version number, it also shows the release date, compilation platform, and other information.

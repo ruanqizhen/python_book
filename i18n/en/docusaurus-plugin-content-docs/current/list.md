@@ -68,11 +68,11 @@ print(fruits[:3])  # Output: ['apple', 'banana', 'orange']
 print(fruits[1:])  # Output: ['banana', 'orange', 'pineapple']
 ```
 
-You can also specify a `step` size as a third parameter inside the slice:
+You can also specify a `step` as a third parameter inside the slice: after taking one element, the index advances by the step, so a step of 2 takes every other element (indices 0, 2, 4, ...), not "one element, skip two":
 
 ```python
 numbers = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-print(numbers[::2])  # Step of 2, selects even numbers, Output: [0, 2, 4, 6, 8]
+print(numbers[::2])  # Step of 2, every other element, Output: [0, 2, 4, 6, 8]
 ```
 
 Setting the step to `-1` offers a concise way to reverse a list (creating a new reversed list):
@@ -218,7 +218,7 @@ repeated_list = list1 * 3
 print(repeated_list)  # Output: ['a', 'b', 'a', 'b', 'a', 'b']
 ```
 
-Warning: Multiplying a list containing mutable objects creates a **shallow copy**. The duplicated list references the exact same objects in memory. Modifying a nested item in one copy changes it across all copies:
+Warning: Multiplying a list containing mutable objects creates a **shallow copy**. In the example below, the three rows of `board_list` are not three lists — they are three references to one and the same row list, so modifying any row modifies that single row and appears to change all of them:
 
 ```python
 elem = ["a"]
@@ -231,13 +231,13 @@ board_list[0][0] = 0
 print(board_list)   # Output: [[0, 'a', 'a'], [0, 'a', 'a'], [0, 'a', 'a']]
 ```
 
-To initialize a multi-dimensional list safely with independent rows, use a [list comprehension](comprehension):
+To initialize a multi-dimensional list with independent rows, use a [list comprehension](comprehension):
 
 ```python
 board = [[0] * 8 for _ in range(8)]
 ```
 
-Here, `[0] * 8` is safe because integers are immutable. However, the outer loop generates independent list objects for each row.
+Note that this is not a "deep copy": the comprehension creates a brand-new row list on each iteration, so the eight rows are eight distinct lists that cannot affect each other. Within a row, `[0] * 8` is safe because integers are immutable; it is only between rows that `*` must not be used to replicate the same list.
 
 ### Checking for Data Presence
 
@@ -296,7 +296,7 @@ min_value = min(numbers)
 print(f"The minimum value in the list is: {min_value}")  # Output: 5
 ```
 
-These functions also work on strings, tuples, and other collections.
+These functions also work on strings, tuples, and other collections. Note that calling `max()` or `min()` on an empty list raises `ValueError` (there is no maximum to speak of); if an empty list is a legitimate possibility, pass a `default`, as in `max(numbers, default=0)`, which is returned instead of raising.
 
 ### Summation
 
@@ -354,18 +354,22 @@ removed_fruit = fruits.pop(2)
 print(removed_fruit)  # Output: banana
 print(fruits)  # Output: ['apple', 'pear', 'orange', 'strawberry', 'mango']
 
-print(fruits.pop())  # Output: 'mango'
+print(fruits.pop())  # Output: mango (printing a string shows no quotes)
 ```
 
 `append()` is the most commonly used method. We often initialize an empty list `my_list = []` and use `append()` inside a loop to populate it.
+
+Watch out for how these methods behave when they cannot find what you asked for: they raise rather than silently doing nothing. `remove(x)` raises `ValueError` if x is not in the list; `pop(i)` raises `IndexError` if the index is out of range or the list is empty; and `index(x)`, covered below, raises `ValueError` when x is absent. So either check with `in` first or be prepared to handle the exception (exception handling comes later in the book).
 
 ### Sorting
 
 The `sort()` method sorts the items of a list in place. By default, it sorts in ascending order. It modifies the list directly and does not return a new list.
 
-It accepts two optional arguments:
+It accepts two optional arguments, both of which are keyword-only — you must write the parameter names (as in `sort(reverse=True)`) and cannot pass them positionally:
 - `reverse=True`: Sorts the list in descending order.
-- `key=function`: Specifies a function to customize the sorting criteria.
+- `key=function`: Specifies a function to customize the sorting criteria; it is called on each element and its return value decides the order.
+
+Python's sort is also stable: elements whose sorting keys compare equal keep their original relative order, which is very useful when sorting by several criteria in successive passes.
 
 (Note that Python also provides a built-in `sorted(iterable)` function that returns a *new* sorted list rather than modifying the original in place. We discuss custom sorting in the [Higher-Order Functions](high_order#sorted) chapter.)
 
@@ -388,7 +392,7 @@ numbers = [34, 12, 89, 5, 12, 73, 23, 12]
 print(numbers.index(12))   # Output: 1
 ```
 
-If the item appears multiple times, `index()` only returns the first occurrence.
+If the item appears multiple times, `index()` only returns the first occurrence. And if the item is not in the list at all, `index()` raises `ValueError` rather than returning -1 (unlike the string method `find()`), so plan accordingly.
 
 ### Element Count
 
@@ -494,6 +498,30 @@ new_list = numbers.append(5)  # append returns None
 print("Attempt to create a new list using the return value:", new_list)  # Output: Attempt to create a new list using the return value: None
 ```
 
+Here is a summary table of the common methods — which ones modify the list in place, and what they return. It is worth keeping at hand:
+
+| Method | Modifies the list in place? | Return value |
+| --- | --- | --- |
+| `append` / `extend` / `insert` | Yes | `None` |
+| `remove` / `sort` / `reverse` / `clear` | Yes | `None` |
+| `pop` | Yes (removes one element) | The removed element |
+| `copy` | No | A new list (shallow copy) |
+| `index` / `count` | No | An integer (position / count) |
+
+The pattern: methods that modify a list in place return `None`. This is a deliberate design choice, preventing you from mistakenly assuming a new list came back. `pop` is the sole exception, because the element it removes is usually exactly what you wanted.
+
+It is also worth knowing roughly what these operations cost (n is the length of the list); at larger data sizes this decides which approach to use:
+
+| Operation | Time complexity | Notes |
+| --- | --- | --- |
+| `append` | Amortized O(1) | Adds at the end; occasionally grows the storage |
+| `pop()` (at the end) | O(1) | Removes the last element |
+| `insert(0, x)` / `pop(0)` | O(n) | Inserting/removing at the head shifts every other element |
+| `remove(x)` / `x in lst` / `index(x)` / `count(x)` | O(n) | All scan from the start |
+| `sort()` | O(n log n) | Timsort; stable, and faster on nearly sorted data |
+
+If a program frequently inserts and removes at the head (implementing a queue, say), a list is the wrong tool — use a [deque](deque) instead, which is O(1) at both ends.
+
 ## Incredibly Flexible Python
 
 Python offers great flexibility, meaning there are often multiple ways to perform the same task. For example, to delete an element from a list, you can use:
@@ -588,12 +616,14 @@ a[1].append(5)
 print(a)       # Output: ([1, 2], [3, 4, 5])
 ```
 
-Python also has a data type similar to tuples called [named tuples](iterator#named-tuples), which allows each element in a tuple to be given a name. We will introduce this in detail later.
+Immutability gives tuples one ability lists lack: as long as all its elements are hashable, a tuple is itself hashable, so it can serve as a dictionary key or live in a set, as in `cache[(x, y)] = result`. A list is never hashable. And a tuple containing a list, like the one above, is not hashable either, because one of its elements is not.
+
+Python also has a data type similar to tuples called [named tuples](iterator#named-tuples), which allows each element in a tuple to be given a name, so you write `point.x` instead of `point[0]`. The modern way to define one is `typing.NamedTuple`, which adds type annotations. We will introduce this in detail later.
 
 ## Exercises
 
 1. Reverse a list: Write a program to reverse the order of data in a list.
 2. Split a list by parity: Split a list of integers into two lists based on the parity of its elements, storing the odd and even numbers separately.
 3. Second largest value: Find the second largest number in a list of real numbers.
-4. List chunking: Input a list and an integer n, and split the list into sublists, each containing n elements. For example, given the list `[1, 2, 3, 4, 5]` and `n=2`, the output should be `[[1, 2], [3, 4], [5]]`.
+4. List chunking: Input a list and an integer n, and split the list into sublists, each containing n elements. For example, given the list `[1, 2, 3, 4, 5]` and `n=2`, the output should be `[[1, 2], [3, 4], [5]]`. (Hint: implement it yourself with slicing first; afterwards, look up `itertools.batched` from the standard library — since Python 3.12 it does exactly this job, and `list(itertools.batched([1, 2, 3, 4, 5], 2))` gives `[(1, 2), (3, 4), (5,)]`.)
 5. Circular shift: Input a list and a positive integer n, and cyclically shift the elements of the list to the right by n positions.
