@@ -7,7 +7,7 @@ Python coding style broadly follows a style guide known as PEP 8. PEP 8, which s
 While the specification is highly detailed, here are some of the most important guidelines:
 
 - **Indentation**: Use 4 spaces per indentation level. Tabs are discouraged.
-- **Line Length**: Limit all lines to a maximum of 79 characters. This makes code easier to read on small screens and allows side-by-side file comparison. For long expressions, use appropriate line wraps while maintaining logical coherence.
+- **Line Length**: PEP 8 recommends limiting lines to 79 characters, which makes code easier to read on small screens and allows side-by-side file comparison. Today's mainstream formatters (Black, Ruff), however, default to 88—we will discuss the 79-vs-88 trade-off below. Whichever you choose, wrap long expressions appropriately while keeping the logic coherent.
 - **Blank Lines**: Surround top-level function and class definitions with two blank lines. Method definitions inside a class should be separated by a single blank line. You can also use single blank lines sparingly inside functions to separate logical sections.
 - **Imports**: Put imports on separate lines. Group them in the following order: standard library modules, related third-party libraries, and local application/library-specific modules. Separate each group with a blank line. While you should import only one module per line, importing multiple specific components from a single module (e.g., `from subprocess import Popen, PIPE`) on a single line is acceptable. For slow-starting programs that depend on heavy libraries, Python 3.15's lazy imports (`lazy import`, see [Modules](module)) can defer the actual loading until first use.
 - **Whitespace**: Use spaces around operators, such as assignment (`=`), comparison (`==`, `!=`), and arithmetic operators (`+`, `-`). However, avoid spaces around the `=` sign when used to indicate a keyword argument or default parameter value (e.g., `def func(key=value):`). Do not add spaces inside parentheses, brackets, or braces.
@@ -17,36 +17,76 @@ While the specification is highly detailed, here are some of the most important 
 
 ## Auto-formatting Code
 
-Many tools are available to automatically format your code, ensuring consistent style and improving readability. These tools adjust indentation, spaces, line breaks, and other formatting choices automatically, resulting in cleaner and more standardized code.
+Keeping style consistent by hand does not scale: an extra space here, a missing blank line there, and the codebase soon looks ragged. The modern approach is to hand style over to tools—and to know which of the two kinds of tool does what:
 
-### PyCharm's Built-in Code Formatting Tool
+* **Linters** read your code and point out problems: unused imports, undefined names, style violations, and so on. They mostly *report*; some issues they can also fix automatically. The well-known Flake8, for example, is a linter—it is **not** a formatter and will not rearrange your code's layout.
+* **Formatters** don't judge your code; they only handle layout—indentation, spacing, line breaks, quotes—rewriting it into a uniform shape at the press of a button. Black is the best-known example.
 
-PyCharm is a popular Python Integrated Development Environment (IDE) that includes built-in code formatting. This feature makes it easy to format your code to comply with PEP 8 standards automatically.
+Projects used to install a whole chain of these: Flake8 for checking, isort for sorting imports, pyupgrade for modernizing old syntax, Black for formatting, with configuration scattered everywhere. The current de facto standard folds all of that into one tool: **Ruff**.
 
-To manually format a file in PyCharm, select **Code -> Reformat Code**, or use the shortcut key (**Ctrl+Alt+L** on Windows/Linux, **Option+Command+L** on macOS). The file will be formatted instantly according to the configured code style guidelines.
+### Ruff: One Tool Instead of a Chain
 
-You can also configure PyCharm to format files automatically whenever you save. Go to **File -> Settings** (or **PyCharm -> Preferences** on macOS) -> **Tools -> Actions on Save**, and check the **Reformat code** option.
-
-### Using Third-party Code Formatting Tools
-
-If you prefer independent formatting tools, you can integrate third-party formatters. For instance, in Visual Studio Code (VS Code), Microsoft recommends using dedicated formatting extensions. You can install the official **Black Formatter** extension from the marketplace and set it as your default formatter in the settings.
-
-Popular Python formatting tools include Black, Flake8, autopep8, and YAPF. Taking **Black** as an example, you can install it using pip:
+Ruff is written in Rust and is dramatically fast—dozens of times faster than the traditional tools, so scanning a whole project takes a blink. It has two main commands, matching the two kinds of tool above:
 
 ```sh
-pip install black
+pip install ruff        # with uv-managed projects: uv add --dev ruff
+
+ruff check .            # lint: replaces Flake8 + isort + pyupgrade and friends
+ruff check --fix .      # lint and auto-fix what can be fixed (sort imports, upgrade syntax, ...)
+ruff format .           # format: Black-compatible style
+ruff format --check .   # verify formatting without changing files; use this in CI
 ```
 
-To set up Black as an external tool in PyCharm:
-1. Go to **File -> Settings -> Tools -> External Tools**.
-2. Click the **"+"** button to add a new tool.
-3. Name the tool `Black`.
-4. In the **Program** field, enter the path to the Black executable (you can find this by running `which black` on macOS/Linux or `where black` on Windows in your terminal).
-5. Set the **Arguments** field to `$FilePath$`.
-6. Set the **Working directory** field to `$ProjectFileDir$`.
-Now, you can format any open file by selecting **Tools -> External Tools -> Black**.
+All configuration lives in `pyproject.toml` at the project root, versioned alongside the code, so everyone who clones the repo gets the same standard:
 
-In VS Code, search for the official **Python** extension published by Microsoft, click **Install**, and select **Black Formatter** as your default formatting provider.
+```toml
+[tool.ruff]
+line-length = 88            # see the 79-vs-88 discussion below
+target-version = "py312"    # oldest Python version the project supports
+
+[tool.ruff.lint]
+# E/F: pycodestyle and pyflakes issues; I: import sorting (isort);
+# UP: upgrade old syntax (pyupgrade); B: bugbear's common pitfalls
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.format]
+quote-style = "double"      # use double quotes for strings
+```
+
+Note that Ruff enables only a basic set of checks by default. Rules like import sorting (`I`) and syntax upgrades (`UP`) must be turned on explicitly, as above, before Ruff truly replaces isort and pyupgrade. There is no need to enable everything at once: start with these groups and add more as the team gets comfortable.
+
+What about Black? If your project already uses it, keep using it—`ruff format` is deliberately Black-compatible, so migrating later is cheap. For new projects, just go all-in on Ruff and maintain fewer tools. Older formatters such as autopep8 and YAPF are rarely chosen for new work today; knowing their names is enough.
+
+### Line Length: 79 or 88?
+
+Earlier we left a loose end: PEP 8 says 79, yet Black and Ruff default to 88. Isn't that a contradiction?
+
+79 is a relic of the terminal-width era, and PEP 8 itself leaves room for teams to relax it by agreement. Black chose 88—about ten percent wider—for practical reasons: modern screens are far wider, 88 still allows two files side by side, and it avoids many ugly line breaks forced by being one or two characters over. Ruff kept that default, so 88 is now the community's de facto standard.
+
+Our advice: **use the default 88 for new projects**—it is painless and matches most open-source code. Only when a project explicitly demands strict PEP 8 (for example, when contributing to certain older libraries) should you set `line-length` to 79 in the configuration; the formatter will then wrap at 79 automatically. What truly matters is that the whole project uses one number, written in the config file, rather than everyone carrying their own standard in their head. Note also that line length is a target for the formatter, not an iron law: it will not forcibly split overlong strings or URLs. Whether such lines raise a warning is decided separately by the `E501` lint rule.
+
+### In the Editor: Run on Save
+
+Installing the tool is not enough; it should act while you write, not as an afterthought before committing. The modern workflow is to install the official extension and turn on format-on-save, then let the editor handle the rest:
+
+* **VS Code**: install Astral's official Ruff extension (alongside Microsoft's Python extension), then point `settings.json` at Ruff for formatting and automatic fixes on save:
+
+```json
+"[python]": {
+    "editor.defaultFormatter": "charliermarsh.ruff",
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+        "source.fixAll.ruff": "explicit",
+        "source.organizeImports.ruff": "explicit"
+    }
+}
+```
+
+* **PyCharm**: recent versions ship with built-in Ruff integration (older versions can install the Ruff plugin from the marketplace). Enable it in Settings and turn on running checks and formatting on save. PyCharm's own Reformat Code (Ctrl+Alt+L, or Option+Command+L on macOS) also works, but team projects are better off standardizing on the Ruff configuration in `pyproject.toml`, so nobody's IDE formats to its own taste.
+
+(Note: in very old PyCharm versions without Ruff integration, people wired formatters up manually under Tools -> External Tools. With official integration now available, that manual dance is only needed when maintaining antique setups; there is no need to learn it.)
+
+Finally, put the same commands in your pipeline: a pre-commit hook running `ruff check --fix` and `ruff format` locally before each commit, and `ruff check` plus `ruff format --check` in CI as a safety net. That ends "but it was tidy on my machine" arguments for good—there is exactly one standard, it lives in the repository, and machines enforce it instead of good intentions.
 
 ## The Zen of Python
 

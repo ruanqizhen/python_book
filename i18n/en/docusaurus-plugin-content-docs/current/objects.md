@@ -46,9 +46,9 @@ As demonstrated above, data, functions, instances, and classes are all first-cla
 
 Since functions are objects, what distinguishes them from other data containers? Why can we invoke them using parentheses `()`?
 
-Simply put, any object that implements the special `__call__()` method can be invoked like a function. The `__call__()` method is a dunder method, similar to `__init__()`.
+Simply put, if an object's **class** defines the special `__call__()` method, the object can be invoked like a function. The `__call__()` method is a dunder method, similar to `__init__()`.
 
-When you invoke an object (e.g., `obj()`), Python automatically calls its underlying `__call__()` method. Implementing `__call__()` allows instances of a class to behave exactly like functions, opening up elegant patterns for stateful callables.
+There is a detail here that is easy to get backwards: when you invoke an object (e.g., `obj()`), Python does not look for `__call__` among the object's own attributes — it looks on the object's **type**. That is true of special methods in general: implicit invocation only looks them up on the type, and a same-named entry stuffed into an instance attribute does not count. For example, if you attach `c.__call__ = lambda: ...` to an ordinary object, `c()` still fails and `callable(c)` is still `False`; only a `__call__` written in the class definition makes instances truly callable. Keep this rule in mind — we will meet it again below with `dog.eat`. Implementing `__call__()` on the class allows instances to behave exactly like functions, opening up elegant patterns for stateful callables.
 
 For example, let's write a `Polynomial` class whose instances can be called to evaluate a mathematical polynomial. For a given input $x$, we want to calculate $3x^2 + 4x + 10$:
 
@@ -77,7 +77,7 @@ print(p)  # Output: 3x^2 + 4x^1 + 10x^0
 
 In this example, the `__call__()` method makes `Polynomial` instances callable. We evaluate the expression by passing the input value `2` directly to the object `p`.
 
-You can use Python's built-in `callable()` function to verify if an object is callable. If an object implements `__call__()`, `callable(obj)` returns `True`. This check applies to functions, classes, and callable instances alike.
+You can use Python's built-in `callable()` function to verify if an object is callable. If an object's class defines `__call__()`, `callable(obj)` returns `True`; putting a `__call__` only in an instance attribute still leaves `callable()` returning `False`. This check applies to functions, classes, and callable instances alike.
 
 When we say [functions are first-class citizens](first_class_func), it is because Python makes no artificial distinction between functions and objects. In Python, everything is a unified object.
 
@@ -123,7 +123,7 @@ dog = Animal("Dog")
 print(dir(dog))
 ```
 
-Running this code prints a comprehensive list of attributes and methods on the `dog` instance: `['__class__', '__delattr__', '__dict__', '__dir__', '__doc__', '__eq__', '__format__', '__ge__', '__getattribute__', '__gt__', '__hash__', '__init__', '__init_subclass__', '__le__', '__lt__', '__module__', '__ne__', '__new__', '__reduce__', '__reduce_ex__', '__repr__', '__setattr__', '__sizeof__', '__str__', '__subclasshook__', '__weakref__', 'speak', 'species']`
+Running this code prints a comprehensive list of attributes and methods on the `dog` instance. Here is an excerpt (the exact list varies a little between Python versions — some class attributes changed around 3.13, for instance — so don't expect a character-for-character match): `['__class__', '__dict__', '__eq__', '__hash__', '__init__', '__new__', '__repr__', '__str__', ..., 'speak', 'species']`
 
 Notice that `dir()` does not distinguish between variables (attributes) and functions (methods). Let's explore why Python treats them identically.
 
@@ -167,7 +167,7 @@ In the program above, we retrieved and manipulated properties using the string v
 
 ### Attributes and Methods
 
-In Python, attributes and methods are not fundamentally different. Both are variables containing references to objects. If an attribute references an object that implements the `__call__()` method, it behaves as a method.
+In Python, attributes and methods look very similar in how they are stored: both are names bound to objects, and if an attribute references a callable object, using it feels a lot like calling a method. But don't overstate that — a real method also has a binding mechanism (the automatic `self`, see below), and special methods only count when defined on the class (see the `__call__` warning above). Attaching something callable to an instance does not give it a genuine method.
 
 For example, we can dynamically attach a function to an object's attribute namespace:
 
@@ -183,7 +183,7 @@ dog.eat = lambda: print("I'm full")
 dog.eat()   # Output: "I'm full"
 ```
 
-Because attributes and methods are both objects, we distinguish them simply by checking if their value is callable. We can use the `callable()` function to perform this check:
+Whatever an attribute lookup returns is an object, and the callable ones behave like methods when used. We can use the `callable()` function to check whether an attribute's value is callable — but note that `callable()` only tells you "can I put parentheses after it?", not "is this a bound method?":
 
 ```python
 class Animal:
@@ -224,6 +224,56 @@ dog.eat = types.MethodType(dynamic_eat, dog)
 
 dog.eat()   # Output: Dog is full (successfully accessed self.species)
 ```
+
+## The Descriptor Protocol
+
+Several phenomena we have already met — why methods automatically receive `self`, how `property` disguises a method as an attribute, why special methods only count when defined on the class — are all the same mechanism underneath: the descriptor protocol.
+
+A descriptor is a class that defines at least one of `__get__`, `__set__`, and `__delete__`. Put a descriptor instance in a class attribute slot of another class, and accessing the same-named attribute on an instance does not hand you the descriptor object itself; instead Python calls its `__get__` (for reads) or `__set__` (for writes), and the descriptor decides what is actually returned or stored. When the class is defined, Python also calls the descriptor's `__set_name__` to tell it which class and which attribute name it was assigned to, so we don't have to pass the name by hand.
+
+Here is a minimal example with validation: a price must be positive, otherwise assignment is rejected.
+
+```python
+class Positive:
+    """A descriptor that only accepts positive numbers"""
+
+    def __set_name__(self, owner, name):
+        self.name = name           # the attribute name, e.g. "price"
+        self.storage = "_" + name  # where the data really lives, e.g. "_price"
+
+    def __get__(self, obj, objtype=None):
+        if obj is None:            # accessed through the class: return the descriptor itself
+            return self
+        return getattr(obj, self.storage)
+
+    def __set__(self, obj, value):
+        if value <= 0:
+            raise ValueError(f"{self.name} must be positive, got {value}")
+        setattr(obj, self.storage, value)
+
+
+class Product:
+    price = Positive()   # the descriptor must sit in a class attribute slot
+
+    def __init__(self, price):
+        self.price = price   # goes through Positive.__set__, which validates
+
+
+p = Product(9.9)
+print(p.price)        # Output: 9.9, via Positive.__get__
+# p.price = -1        # Raises ValueError: price must be positive, got -1
+```
+
+Note that a descriptor must be defined on the class, in a class attribute slot; stuffing one into an instance attribute does not trigger the protocol. That is the same rule as special methods being looked up on the type: this kind of "magic" lives at the class level, and same-named entries in instance attributes simply don't count.
+
+In fact, we have been using descriptors all along without naming them:
+
+* Plain functions are descriptors. A function defines `__get__`, so `dog.speak` does not return the bare function but a method object with `dog` already bound as `self` — that is where "real methods receive `self` automatically" comes from. By contrast, `dog.eat = lambda...` sits in an instance attribute, never passes through the descriptor protocol, and gets no binding.
+* `property` is a descriptor: its `__get__`/`__set__` forward attribute reads and writes to the getter/setter functions we wrote.
+* `classmethod` and `staticmethod` are descriptors too: the former's `__get__` binds the class, while the latter's `__get__` hands back the function untouched, binding nothing.
+* `__slots__` (covered in the next chapter) generates a member descriptor on the class for each slot, and reading or writing a slot attribute goes through it.
+
+Once you see the descriptor protocol, many seemingly scattered pieces of syntactic sugar line up as variations on a single theme.
 
 ## Class Decorators
 
@@ -301,7 +351,7 @@ obj = MyClass()
 print(obj.greet())  # Output: Method unavailable
 ```
 
-While class decorators are highly powerful, they must be used carefully to avoid breaking expected APIs. Ensure your decorators are well-documented so other developers understand how class behavior is altered.
+A class decorator can access and modify a class's attributes and methods. It can even, like `CountInstances` above, return a subclass to stand in for the original class — at which point the decorated class has quietly gained an extra layer in its inheritance chain. That substitution is not free: `isinstance(obj, OriginalClass)` still holds (a subclass instance is also a parent-class instance), but the object's class name is now `NewClass` and its `__module__` has changed too, which can trip up any code that works with class or module names (logging, serialization, looking classes up by name); and if the original class was saved in a reference elsewhere, the two sides are no longer looking at the same class. So when you can modify the original class in place and return it, don't reach for a subclass; if you really must substitute, document the side effects. If several decorators are applied to one class, they apply from the inside out. While class decorators are highly powerful, they must be used carefully to avoid breaking expected APIs. Ensure your decorators are well-documented so other developers understand how class behavior is altered.
 
 ## Metaclasses
 
@@ -329,7 +379,7 @@ class Animal(object):
 
 ### The `__new__()` Method
 
-When instantiating a class, Python first executes `__new__()` to allocate and return the raw instance, and then executes `__init__()` to initialize it. While everyday code only requires overriding `__init__()`, overriding `__new__()` gives you absolute control over the object creation process. If `__new__()` does not return an instance of the class, `__init__()` will not run.
+First, a common misconception to correct: `__new__()` is not a class method (`classmethod`). It is an implicit `staticmethod` — even though we never write `@staticmethod` on it in the class body, Python treats it as one. Its first parameter is conventionally called `cls` and refers to the class being instantiated, but that is just a convention, not the automatic binding a class method performs. When instantiating a class, Python first executes `__new__()` to allocate and return the raw instance, and then executes `__init__()` to initialize it. While everyday code only requires overriding `__init__()`, overriding `__new__()` gives you absolute control over the object creation process. `__new__()` must return an instance; if it does not return an instance of the class (or a subclass), `__init__()` will not run.
 
 Here are two common use cases for `__new__()`:
 
@@ -352,7 +402,9 @@ s2 = Singleton()       # s2 is not a new object; it points to the existing one
 print(s1 == s2)        # Output: True
 ```
 
-Calling `super().__new__(cls)` delegates the memory allocation to the parent class. While we could technically instantiate a raw `object` directly, using `super()` ensures that subclass hooks and complex inheritance structures continue to work correctly.
+Calling `super().__new__(cls)` delegates the allocation to the parent class and passes `cls` along, which is what makes the result an actual `Singleton` instance. Don't be tempted to shortcut this by returning a bare `object()`: that object is not a `Singleton` instance at all, has none of `Singleton`'s attributes or methods, and behaves completely differently — and since it is not a `Singleton` instance, `__init__()` would not even run. In complex inheritance structures, calling the parent's method is a must anyway, so that we stay consistent with the parent's behavior. Make it a habit: whether or not a class has an explicit parent, consistently use `super()` to delegate to the parent.
+
+This singleton recipe has two more traps worth flagging. First, every call to `Singleton()` re-runs `__init__` as long as `__new__` returns a `Singleton` instance — if `__init__` contains initialization logic, the second call may reset state that was already set up, so guard it yourself (for example with a flag that ensures initialization happens only once). Second, it is not thread-safe: two threads making the first call at the same time may both see `_instance` as `None` and each create an instance; on free-threaded (no-GIL) Python, that race is even more likely to actually happen. In multithreaded code, add a lock, or use a more robust approach such as a module-level singleton or a class decorator.
 
 #### 2. Subclassing Immutable Types
 
@@ -399,11 +451,17 @@ In this example, the custom metaclass `MyMeta` intercepts class definitions and 
 
 ### When to Use Metaclasses
 
-While metaclasses are highly powerful, they add significant complexity and should be used sparingly. Typical production use cases include:
+First, the dissuasion: most problems people reach for a metaclass to solve can be solved with simpler tools, in code that is far easier to understand. Before writing a metaclass, walk through this list in order:
 
-* **APIs and Framework Validation**: Verifying that subclasses implement specific attributes or follow naming rules at compile/import time.
-* **Registry Patterns**: Automatically registering subclasses (e.g., registering all database models or API endpoints).
-* **Attribute Injection**: Automatically injecting helpers or metadata into class definitions.
+* Just want to add attributes to a class, tweak its behavior, or wrap it? The class decorators from earlier in this chapter are enough.
+* Want something to happen whenever a subclass is defined — say, checking that subclasses define all required attributes, or automatically registering subclasses in a table? Use `__init_subclass__`: define it on a parent class, and Python calls it automatically whenever someone inherits from that parent. Registration and validation needs are covered by it nine times out of ten.
+* Only when you need to control how the class object itself is manufactured — changing the type of the class object, intercepting the creation of the class namespace, or giving the class itself special behavior (like the `Model.objects` query entry point that ORMs hang on the class) — is it the metaclass's turn.
+
+In other words, a metaclass is a last resort, not a first choice. Typical production use cases include:
+
+* **APIs and Framework Validation**: Verifying that subclasses implement specific attributes or follow naming rules at compile/import time. (Check first whether `__init_subclass__` can do it.)
+* **Registry Patterns**: Automatically registering subclasses (e.g., registering all database models or API endpoints). (Again, check `__init_subclass__` first.)
+* **Attribute Injection**: Automatically injecting helpers or metadata into class definitions. (Check class decorators first.)
 * **ORM (Object-Relational Mapping)**: Libraries like Django or SQLAlchemy use metaclasses extensively to translate class definitions into database schemas.
 
-If a design can be accomplished using class decorators, choose decorators—they are simpler and easier to debug than custom metaclasses.
+The downsides are just as clear: metaclasses add complexity, are unnecessary in most situations, infect everyone who inherits from the class with the same metaclass, and can clash outright when several metaclasses meet. Only consider one when you need deep control over class behavior and the simpler tools above cannot reach. If a design can be accomplished using class decorators or `__init_subclass__`, choose those — they are simpler and easier to debug than custom metaclasses.

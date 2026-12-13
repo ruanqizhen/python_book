@@ -127,8 +127,8 @@ print(MyCounter.internal_c)    # Output: [1, 1]
 
 Let's unpack what happened in the initializer of `MyCounter`:
 * `internal_a`: The `+` operator evaluates to a new list object, which is then bound as an instance attribute on `self`. The class attribute remains an empty list `[]`.
-* `internal_b`: The `+=` operator performs an in-place modification on mutable objects (equivalent to calling `.extend()`). Since `self.internal_b` resolves to the shared class attribute, the list is modified in place, updating the class attribute for all instances.
-* `internal_c`: Calling the `.append()` method modifies the shared class list in place, affecting all instances.
+* `internal_b`: The `+=` operator first modifies the list in place (equivalent to calling `.extend()`), so no new list is created. But there is a second half to the story: `self.internal_b += [1]` is still an assignment, so after the in-place modification the result is bound back to `self.internal_b`, creating an instance attribute of the same name in the instance's `__dict__`. It just happens to point to the *same* list object as the class attribute, which is why it looks like the class attribute is being modified. You can verify this: `counter_1.__dict__['internal_b'] is MyCounter.internal_b` is `True`.
+* `internal_c`: Calling the `.append()` method modifies the shared class list in place, affecting all instances. Unlike `internal_b`, there is no assignment here, so the instance's `__dict__` never gains an `internal_c` entry at all — reading it returns the class attribute, pure and simple.
 
 To write clean, predictable code, always target the class name explicitly when accessing or modifying class attributes:
 
@@ -157,7 +157,7 @@ print(MyCounter.c)   # Output: [1, 1]
 ```
 
 > [!IMPORTANT]
-> In Python 3, list comprehensions have their own local scope. Because a class body's scope is not visible to nested scopes, the variable `a` inside the comprehension falls back to searching the global namespace, resolving to `1` rather than the class attribute `8`. This is a classic advanced scope gotcha.
+> A class body's scope is not visible inside a comprehension: the variable `a` inside the comprehension skips the class scope and falls back to searching the global namespace, resolving to `1` rather than the class attribute `8`. This is a classic advanced scope gotcha. Mechanically, comprehensions used to be implemented as a separate nested function; since Python 3.12 they are inlined into the surrounding code (PEP 709), which is faster but changes nothing semantically — the iteration variable still does not leak into the class body, and the class scope is still invisible. The one exception: the outermost iterable of a comprehension is evaluated in the enclosing (class) scope, so in `c = [x for x in range(a)]` that `a` would be the class attribute `8`.
 
 ### Instance Methods
 
@@ -214,7 +214,7 @@ print(cat.get_total_animals())     # Output: 2, equivalent to calling via the cl
 
 In Python, classes cannot define an instance method and a class method with the same name; the last definition processed will overwrite previous ones.
 
-In many statically typed languages, class methods and variables are declared using a `static` keyword. However, because [everything is an object](objects) in Python, a class is itself a first-class object (an instance of the `type` metaclass) and can therefore naturally have its own attributes and methods.
+Class-level methods and attributes are not unique to Python: Java and C# declare them with the `static` keyword, and Ruby has class methods (singleton methods attached to the class object). What is distinctive about Python is that, because [everything is an object](objects), a class is itself a first-class object (an instance of the `type` metaclass), so a class attribute is simply an attribute of that object — and a class method receives the class itself as `cls`. Called through a subclass, `cls` is the subclass, unlike a Java `static` method, which cannot be overridden, only hidden. We will see this again under polymorphism.
 
 #### Factory Methods
 
@@ -419,7 +419,7 @@ print(animal_voice(dog))  # Output: Woof!
 
 The `animal_voice()` function does not perform type checking; it simply calls the `.speak()` method on the passed object. As a result, `Cat` and `Dog` objects exhibit polymorphic behavior.
 
-Class methods also support polymorphism. For example, we can invoke class methods dynamically across a collection of classes:
+Class methods also support polymorphism: whichever class you call through becomes `cls`, so if a subclass overrides a class method, calling it on the subclass runs the subclass version. (This differs from Java `static` methods, which cannot be overridden and are resolved by the declared type.) For example, we can invoke class methods dynamically across a collection of classes:
 
 ```python
 class Dog:
@@ -624,7 +624,112 @@ print(k1 == k3)  # Output: False
 
 1. **Eliminates Boilerplate**: Automates initialization, serialization, and equality check definitions.
 2. **Field Defaults**: Allows setting default values directly in annotations (e.g., `state: str = "Healthy"`).
-3. **Immutable Models**: Specify `@dataclass(frozen=True)` to make instance attributes read-only. Frozen data classes are hashable, meaning instances can be used as dictionary keys or set elements.
-4. **Tooling Integration**: Leveraging type hints makes data classes compatible with static type checkers (like mypy) and IDE autocomplete systems.
+3. **Immutable Models**: Specify `@dataclass(frozen=True)` to make instance attributes read-only. Python then also generates `__hash__`, so instances can be used as dictionary keys or set elements — **provided every field is itself hashable**. If a field holds a list or another unhashable object, `hash()` still raises `TypeError`: freezing stops attribute assignment, it does not freeze the contents of the fields.
+4. **Tooling Integration**: Leveraging type hints makes data classes compatible with static type checkers (like mypy) and IDE autocomplete systems. This book targets Python versions that are still maintained (3.9 is end-of-life); the `slots=True` and `kw_only=True` options below are available since Python 3.10.
 
-For classes that act primarily as data containers, `@dataclass` is the modern Python standard.
+For classes that act primarily as data containers, `@dataclass` is usually the default choice — but not unconditionally. When data arrives from outside the program and needs runtime validation, or when the data is really a tuple or a dict, other tools fit better, as the last subsection of this section explains.
+
+### Mutable Defaults: field(default_factory=...)
+
+The first trap everyone hits with data classes is giving a field a list or dict default. The intuitive spelling:
+
+```python
+from dataclasses import dataclass
+
+@dataclass
+class Knight:
+    name: str
+    skills: list = []   # Raises immediately!
+```
+
+This raises `ValueError: mutable default <class 'list'> for field skills is not allowed: use default_factory` as soon as the class is defined. The reason is the same as with mutable function defaults: if every instance shared one list, one knight learning a new skill would change every other knight's skill list too. Data classes simply refuse the spelling up front.
+
+The correct spelling is `field(default_factory=list)`: pass a factory function that is called once per instance, so each instance gets its own list:
+
+```python
+from dataclasses import dataclass, field
+
+@dataclass
+class Knight:
+    name: str
+    skills: list = field(default_factory=list)
+
+k1 = Knight("Arthur")
+k2 = Knight("Lancelot")
+k1.skills.append("Excalibur")
+print(k1.skills)   # Output: ['Excalibur']
+print(k2.skills)   # Output: [], unaffected
+```
+
+The factory can also be `dict`, `set`, or any zero-argument callable returning the default value.
+
+### slots, kw_only, and __post_init__
+
+A few more `@dataclass` options are well worth knowing (`slots` and `kw_only` require Python 3.10+):
+
+- `slots=True`: store attributes in `__slots__` instead of a per-instance `__dict__`, saving memory and slightly speeding up access. The trade-off is that instances can no longer grow attributes that were not declared in the class. Worth enabling when you create very many instances, such as loading hundreds of thousands of records.
+- `kw_only=True`: the generated `__init__` accepts keyword arguments only, so callers must write parameter names. With many fields, positional arguments are easy to get in the wrong order; forcing names prevents that and makes adding or removing fields safer.
+- `__post_init__`: if the class defines this method, the generated `__init__` calls it automatically at the end. It is the place for validating arguments or computing derived fields.
+
+```python
+from dataclasses import dataclass, field
+
+@dataclass(slots=True, kw_only=True)
+class Knight:
+    name: str
+    power: int
+    skills: list = field(default_factory=list)
+    level: str = field(init=False)   # Not passed by the caller; computed in __post_init__
+
+    def __post_init__(self):
+        if self.power < 0:
+            raise ValueError("Power cannot be negative")
+        self.level = "Grand Master" if self.power >= 90 else "Knight Errant"
+
+k = Knight(name="Arthur", power=100)
+print(k)
+# Output: Knight(name='Arthur', power=100, skills=[], level='Grand Master')
+# Knight("Arthur", 100) raises TypeError, because kw_only requires parameter names
+```
+
+If the class also uses `frozen=True`, assigning a derived field inside `__post_init__` cannot be written as plain `self.level = ...` (the freeze mechanism will reject it); use `object.__setattr__(self, "level", ...)` instead.
+
+### ClassVar and InitVar
+
+Annotated variables in the class body normally all become fields. Two annotations opt out:
+
+- `ClassVar` (from `typing`) marks a class variable. It belongs to no instance and appears in neither the generated `__init__`, `__repr__`, nor equality — handy for things like counting how many knights have been created.
+- `InitVar` (from `dataclasses`) is accepted by `__init__` and handed to `__post_init__`, but is not stored as a field. It suits inputs that are needed during construction and never again.
+
+```python
+from dataclasses import dataclass, field, InitVar
+from typing import ClassVar
+
+@dataclass
+class Knight:
+    name: str
+    bonus: InitVar[int] = 0          # Used during construction only, not stored
+    power: int = field(init=False)   # The real field, computed from bonus
+    total: ClassVar[int] = 0         # Class variable, not a field
+
+    def __post_init__(self, bonus):
+        self.power = 50 + bonus
+        Knight.total += 1
+
+k = Knight("Arthur", bonus=50)
+print(k)             # Output: Knight(name='Arthur', power=100), no bonus or total
+print(Knight.total)  # Output: 1
+```
+
+### Data Classes vs. NamedTuple, TypedDict, and Pydantic
+
+Several tools can hold a group of named values; they differ in semantics, not syntax:
+
+| Tool | What it really is | When it fits |
+| --- | --- | --- |
+| `@dataclass` | An ordinary class | Data containers inside your program; methods, defaults, mutable or frozen |
+| `NamedTuple` | An immutable tuple subclass | The data really is a tuple: unpacking, indexing, use as a dict key — coordinates, one row of a query result |
+| `TypedDict` | A plain dict at runtime | The data really is a dict: parsed JSON, the shape of `**kwargs`; the annotations serve static checking only, with no runtime validation |
+| Pydantic (third-party) | A model class with runtime validation | Data from outside the program — API requests, config files — where types must be checked and converted and errors reported at runtime |
+
+A simple decision order: if the data comes from outside and needs validation, use Pydantic; if it must stay a dict or a tuple, use `TypedDict` or `NamedTuple`; otherwise — data your program produces and consumes itself — `@dataclass` is the sound default.

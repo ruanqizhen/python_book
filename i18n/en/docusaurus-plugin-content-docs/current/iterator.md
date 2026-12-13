@@ -59,6 +59,47 @@ print(next(my_iter))  # Output: 2
 
 Here, `my_list` is the iterable, and `my_iter` is the active iterator generated from it.
 
+### Iterables and Iterators Are Not the Same Thing
+
+This distinction hides a classic trap, so it is worth spelling out. An **iterable** and an **iterator** are two different roles:
+
+* An **iterable** only needs `__iter__()`: its job is to *hand out* an iterator. Lists, tuples, strings, and dictionaries are iterables, but they are not iterators themselves—a list has no `__next__()`, and you cannot call `next()` on it.
+* An **iterator** implements both `__iter__()` and `__next__()`, with `__iter__()` returning itself. It remembers how far it has read, can only move forward, and is done once exhausted.
+
+The practical difference is **whether you can traverse it more than once**. Calling `iter()` twice on a list produces two independent iterators, so a list survives loop after loop, and nested loops never interfere with each other. Our `CountUpTo`, by contrast, merges the container and the iterator into one object: `__iter__()` returns `self`, and the progress lives in `self.num`. It can therefore be consumed only once:
+
+```python
+counter = CountUpTo(3)
+print(list(counter))  # Output: [0, 1, 2]
+print(list(counter))  # Output: [] — exhausted, and no error is raised
+
+nums = [0, 1, 2]
+print(list(nums))     # Output: [0, 1, 2]
+print(list(nums))     # Output: [0, 1, 2] — traverse it as often as you like
+```
+
+A second pass silently producing nothing—without raising—is what makes this bug so nasty: the program does not crash, it just quietly loses a batch of data. Generator objects have the same one-shot nature, as noted in the [generators](generator) section.
+
+If your class conceptually represents a collection or a range, readers will naturally expect to traverse it repeatedly, so separate the two roles: the container's `__iter__()` should **return a fresh iterator object on every call**. The easiest way is to make `__iter__()` a generator function—with `yield` in its body, each call creates a brand-new generator with its own progress:
+
+```python
+class CountUpTo:
+    def __init__(self, max):
+        self.max = max
+
+    def __iter__(self):
+        num = 0
+        while num < self.max:
+            yield num
+            num += 1
+
+counter = CountUpTo(3)
+print(list(counter))  # Output: [0, 1, 2]
+print(list(counter))  # Output: [0, 1, 2] — repeatable at last
+```
+
+(This example could even just `return iter(range(self.max))`.) Conversely, if your class represents a stream—reading a file, receiving network packets—being one-shot is the correct semantics; make it an iterator and say so in the documentation. The deciding question is simple: would a reader reasonably traverse it a second time?
+
 ## itertools Library
 
 Python's standard library provides the `itertools` module, containing highly optimized functions for combining, filtering, and manipulating sequences of data. Using `itertools` makes your code faster and more memory-efficient. Let's cover the most common and useful functions in the module.
@@ -263,6 +304,50 @@ result = list(zip_longest('ABCD', 'xy', fillvalue='-'))
 print(result)  # Output: [('A', 'x'), ('B', 'y'), ('C', '-'), ('D', '-')]
 ```
 
+#### Batching, Neighbors, and Copying
+
+Three newer additions are well worth knowing.
+
+* pairwise(iterable): Yields successive overlapping pairs (new in Python 3.10). Use it for adjacent differences or comparisons instead of fiddling with indices:
+
+```python
+from itertools import pairwise
+
+readings = [10, 13, 17, 16]
+diffs = [b - a for a, b in pairwise(readings)]
+print(diffs)  # Output: [3, 4, -1]
+```
+
+With fewer than two elements, `pairwise` yields nothing.
+
+* batched(iterable, n): Groups elements into tuples of length n (new in Python 3.12). Handy for batch API calls or bulk database writes:
+
+```python
+from itertools import batched
+
+for batch in batched(range(7), 3):
+    print(batch)
+# Output:
+# (0, 1, 2)
+# (3, 4, 5)
+# (6,)
+```
+
+The last batch may be shorter than n. If a short final batch would be a bug in your domain, pass `strict=True` (Python 3.13+) and it raises `ValueError` instead of quietly letting it through.
+
+* tee(iterable, n=2): Splits one iterator into n independent iterators, for when the data can be read only once but needs two separate consumers:
+
+```python
+from itertools import tee
+
+squares = (x * x for x in range(5))  # a generator can be consumed only once
+for_sum, for_max = tee(squares)
+print(sum(for_sum))  # Output: 30
+print(max(for_max))  # Output: 16
+```
+
+Two caveats. First, once you call `tee`, stop using the original iterator directly, or the copies will miss data. Second, `tee` keeps an internal cache so the copies can advance at their own pace; if one copy races far ahead, that cache keeps growing. So when the source is a re-iterable container like a list, simply calling `iter()` twice is cheaper—save `tee` for genuinely one-shot streams.
+
 ### Permutations and Combinations
 
 These functions compute permutations and combinations dynamically:
@@ -349,6 +434,49 @@ class Color(Enum):
 ```
 
 At this point, `RED` has a value of 1, `GREEN` has a value of 2, and `BLUE` has a value of 3.
+
+### StrEnum and IntEnum: Talking to the Outside World
+
+Plain `Enum` has an inconvenience: a member is not its value. `Color.RED == 1` is `False`, and passing a member to `json.dumps()` raises an error. Yet in real programs enum values constantly end up in JSON, config files, databases, and URLs. For that, Python 3.11 added two "hybrid" enum types:
+
+* **IntEnum** members are also `int`s: `Priority.HIGH == 3` is `True`, they work in arithmetic, and they serialize to JSON as plain numbers.
+* **StrEnum** members are also `str`s: `Status.PENDING == "pending"` is `True`, they serialize to JSON as plain strings, and they can go into config files or environment variables without manually unwrapping `.value`.
+
+```python
+import json
+from enum import IntEnum, StrEnum
+
+class Status(StrEnum):
+    PENDING = "pending"
+    DONE = "done"
+
+class Priority(IntEnum):
+    LOW = 1
+    HIGH = 3
+
+print(Status.PENDING == "pending")            # Output: True
+print(json.dumps({"status": Status.DONE}))    # Output: {"status": "done"}
+print(Priority.HIGH == 3, Priority.HIGH + 1)  # Output: True 4
+print(Status("pending"))                      # Output: Status.PENDING — how you read it back
+```
+
+A good rule of thumb: if the values never leave your process, use plain `Enum`—it is stricter and cannot be confused with bare numbers or strings. The moment a value crosses a process boundary (JSON, config, database, command-line argument), reach for `StrEnum` or `IntEnum` and skip a layer of conversion.
+
+One more detail: `auto()` assigns values differently depending on the enum class. In plain `Enum` and `IntEnum` it counts up from 1, as we saw earlier. In `StrEnum`, `auto()` produces the lowercase member name:
+
+```python
+from enum import auto, IntEnum, StrEnum
+
+class Priority(IntEnum):
+    LOW = auto()    # 1
+    HIGH = auto()   # 2
+
+class Status(StrEnum):
+    PENDING = auto()     # "pending"
+    IN_PROGRESS = auto() # "in_progress"
+```
+
+A word of caution, though: if enum values are stored persistently—in a database or a config file—write each value out explicitly instead of using `auto()`. Otherwise, the day someone reorders the members or inserts a new one, every stored number silently points at the wrong meaning.
 
 ### Checking Enumeration Members
 
@@ -480,3 +608,23 @@ class Person(NamedTuple):
 
 p1 = Person(name="Qizhen Ruan", age=40, gender="Male")
 ```
+
+The class syntax buys more than type hints: fields can have default values, and you can define methods (including properties) right inside the class, just like a regular class:
+
+```python
+from typing import NamedTuple
+
+class Person(NamedTuple):
+    name: str
+    age: int
+    gender: str = "Unspecified"  # fields with defaults come after those without
+
+    def introduce(self):
+        return f"I am {self.name}, {self.age} years old."
+
+p1 = Person(name="Qizhen Ruan", age=40)
+print(p1.gender)        # Output: Unspecified
+print(p1.introduce())   # Output: I am Qizhen Ruan, 40 years old.
+```
+
+Defaults make construction less tedious, and methods keep the logic that belongs with the data inside the class instead of scattered across helper functions. Underneath, it is still a tuple: immutable, unpackable, indexable, with `_replace()` and `_asdict()` all working as before.

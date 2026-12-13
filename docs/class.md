@@ -23,7 +23,7 @@ dog = Animal()
 
 ### 属性
 
-Python 中要区分“类的属性”，和“对象的属性”。在多数其它语言中，这两项是不区分的。
+Python 中要区分“类的属性”，和“对象的属性”。其它主流语言也区分这两者，只是写法不同：比如 Java、C# 用 `static` 关键字标记属于类本身的字段和方法，不加 `static` 的则属于每个对象。Python 的区别在于，类本身也是一个对象（后文会讲），类属性就是挂在这个类对象上的属性。
 
 在类中添加一些变量，这些变量就会成为类的属性。比如，我们可以为类添加一个属性 total_animals，用于统计总共创建了多少个动物：
 
@@ -127,7 +127,7 @@ print(MyCounter.internal_c)    # 输出：[1, 1]
 
 上面的示例展示了一个经典的陷阱：
 - `internal_a`：使用了 `+` 号。这会创建一个新列表，并赋值给 `self.internal_a`。此时，实例拥有了一个新的实例属性，不再引用类属性。
-- `internal_b`：使用了 `+=` 号。对于列表（List）这种可变对象，`+=` 操作符实际上调用的是 `extend` 方法（即就地修改），它不会创建新列表对象，因此所有实例共享的还是同一个类属性列表。而 `internal_a` 使用 `+` 号时，会创建一个全新的列表对象并赋值给实例属性，从而断开了与类属性的联系。
+- `internal_b`：使用了 `+=` 号。对于列表（List）这种可变对象，`+=` 先就地修改（效果相当于 `extend`），不会创建新列表对象；但它还有后半步：`self.internal_b += [1]` 本质上是赋值语句，就地修改完成后，还会把结果重新绑定到 `self.internal_b`，于是在实例的 `__dict__` 里也出现了一个同名的实例属性。只不过这个实例属性和类属性指向的是**同一个**列表对象，所以看起来像是“在改类属性”。可以验证：`counter_1.__dict__['internal_b'] is MyCounter.internal_b` 的结果是 `True`。而 `internal_c` 只是调用了 `append`，没有赋值，所以实例的 `__dict__` 里根本没有 `internal_c`，它读到的完全是类属性。`internal_a` 使用 `+` 号时，则会创建一个全新的列表对象并赋值给实例属性，从而断开了与类属性的联系。
 - `internal_c`：`append` 是列表的方法，显而易见地是在修改原列表（类属性）。
 
 为了避免这种迷惑操作，在[类方法](#类方法)中，可以通过 cls 调用类属性，其它情况，应该通过类名来调用类属性，比如如下写法就会非常清楚：
@@ -156,7 +156,7 @@ print(MyCounter.b)   # 输出： [8]
 print(MyCounter.c)   # 输出： [1, 1]      
 ```
 
-注意：在 Python 3 中，类体内的列表推导式拥有独立的作用域，它无法直接访问类体中定义的其他属性（如上面的 a=8）。因此，列表推导式中的 a 会跳过类作用域，直接查找全局变量。这是一个常见的高级陷阱。
+注意：类作用域对推导式是“不可见”的：推导式内部无法直接访问类体中定义的其他属性（如上面的 a=8），其中的 a 会跳过类作用域，直接查找全局变量。这是一个常见的高级陷阱。机制上，Python 3.12 之前推导式是靠一个独立的嵌套函数实现的（PEP 709）；3.12 起推导式被内联进外层代码，不再创建那个函数，运行也更快，但语义保持不变：迭代变量不会泄漏到类体里，类作用域依然不可见。只有一个例外：推导式最外层的可迭代对象是在类作用域中求值的，所以写成 `c = [x for x in range(a)]` 时，那个 a 用到的就是类属性 8。
 
 ### 对象方法
 
@@ -217,7 +217,7 @@ print(cat.get_total_animals())     # 输出： 2， 这等价于直接使用类�
 
 要注意的是，与属性不同，类中不能有同名的类方法和对象方法。如果两个函数定义重名，后定义的函数会覆盖前面的函数。
 
-在其它多数主流语言中，是不存在类方法、类属性这种概念的，它们所有的方法都是针对对象的。但是在 Python 语言中，[一切都是对象](objects)：数据是对象；函数是对象；类本身也是一种对象，尽管它还能去生成别的对象。因此，类本身作为一种对象，可以有它自己的属性和方法。
+类方法、类属性并不是 Python 独有的概念：Java、C# 有 `static` 字段和 `static` 方法，Ruby 有类方法（本质上是挂在类对象上的单例方法）。Python 的特别之处在于，[一切都是对象](objects)：数据是对象；函数是对象；类本身也是一种对象，尽管它还能去生成别的对象。因此类属性就是类这个对象自己的属性，类方法在调用时还会把类本身作为 `cls` 传进来——通过子类调用时，`cls` 就是子类，这一点和 Java 中不能被重写、只能被隐藏的 `static` 方法不同，后文讲多态时还会看到。
 
 
 #### 工厂方法
@@ -431,7 +431,7 @@ print(animal_voice(dog))  # 输出: 汪汪！
 Python 之所以可以采用鸭子类型，是因为它是动态类型语言，运行时不强制检查变量或参数的类型，因此我们可以把任何类型的对象传递给一个函数。而在 Java 这类静态类型检查的语言中，是不可能把任何对象都传递给一个函数的，它必须限定输入的对象只能是某各个类极其子孙类的对象。
 
 
-一般我们提到多态，指的都是对象方法。多数主流编程语言就只有对象的方法，但 Python 的类也有方法，类方法也是支持多态的。比如下面的程序：
+一般我们提到多态，指的都是对象方法。Python 的类方法同样支持多态：通过哪个类调用，`cls` 就是哪个类，子类重写了类方法之后，按子类调用就会执行子类的版本。（这与 Java 的 `static` 方法不同，后者不能被重写，调用时看的是声明类型而不是实际类型。）比如下面的程序：
 
 ```python
 class Dog:
@@ -645,10 +645,115 @@ print(k1 == k3)  # 输出: False
 
 1. **零样板代码**：大幅减少无意义的属性赋值和特殊方法编写，让代码极度清晰。
 2. **支持默认值**：可以直接在声明属性时指定默认值，例如上面的 `state: str = "生龙活虎"`。需要注意的是，带有默认值的属性必须定义在没有默认值的属性后面。
-3. **支持不可变数据类**：只需在装饰器中传入参数 `@dataclass(frozen=True)`，就可以将该数据类声明为只读（不可变）的。此时，任何试图修改其属性的行为都会引发 `FrozenInstanceError` 异常，而且这种不可变的数据类是**可哈希的**，可以直接作为字典的键（Key）或集合（Set）的元素。
-4. **强健的类型提示集成**：数据类强制要求声明类型提示，完全契合现代 Python 规范（Modern Python 3.9+），与 IDE 自动补全及静态类型检查器（如 mypy）配合丝滑。
+3. **支持不可变数据类**：只需在装饰器中传入参数 `@dataclass(frozen=True)`，就可以将该数据类声明为只读（不可变）的。此时，任何试图修改其属性的行为都会引发 `FrozenInstanceError` 异常。`frozen=True` 时 Python 还会为它生成 `__hash__`，所以**当所有字段本身都可哈希时**，实例可以直接作为字典的键（Key）或集合（Set）的元素；但如果某个字段是列表之类的不可哈希对象，`hash()` 仍然会抛出 `TypeError`——冻结的只是属性赋值，冻不住字段内部的内容。
+4. **强健的类型提示集成**：数据类强制要求声明类型提示，与 IDE 自动补全及静态类型检查器（如 mypy）配合丝滑。本书以仍在维护的 Python 版本为准（3.9 已停止维护）；下面介绍的 `slots=True`、`kw_only=True` 等参数自 Python 3.10 起可用。
 
-在编写主要用于承载并管理数据的类时，`@dataclass` 是现代 Python 程序员的绝对首选。
+在编写主要用于承载并管理数据的类时，`@dataclass` 通常是默认选择——但不是无条件地“绝对首选”：数据来自外部输入、需要运行时校验时，或者数据本质上是元组、字典时，还有更合适的工具，本节最后会做对照。
+
+### 可变默认值：field(default_factory=...)
+
+数据类的第一个坑，就是给字段一个列表或字典作为默认值。直觉上会这样写：
+
+```python
+from dataclasses import dataclass
+
+@dataclass
+class Knight:
+    name: str
+    skills: list = []   # 直接报错！
+```
+
+这段代码在定义类的时候就会抛出 `ValueError: mutable default <class 'list'> for field skills is not allowed: use default_factory`。原因和函数的可变默认参数一样：如果所有实例共享同一个列表，一个侠客学会新绝技，其他侠客的技能表也会跟着变。数据类干脆在定义时就把这种写法拦了下来。
+
+正确写法是用 `field(default_factory=list)`，传一个“工厂函数”，每个实例创建时调用一次，得到自己独立的列表：
+
+```python
+from dataclasses import dataclass, field
+
+@dataclass
+class Knight:
+    name: str
+    skills: list = field(default_factory=list)
+
+k1 = Knight("西门吹雪")
+k2 = Knight("叶孤城")
+k1.skills.append("一剑西来")
+print(k1.skills)   # 输出: ['一剑西来']
+print(k2.skills)   # 输出: []，互不影响
+```
+
+`default_factory` 也可以传 `dict`、`set`，或者任何无参数、返回默认值的函数。
+
+### slots、kw_only 与 __post_init__
+
+`@dataclass` 还有几个很实用的参数（`slots` 和 `kw_only` 需要 Python 3.10+）：
+
+- `slots=True`：为实例使用 `__slots__` 而不是 `__dict__` 存属性，省内存、访问也略快，代价是不能再给实例临时添加类中没有声明过的属性。实例数量很多时（比如一次加载几十万条记录）值得打开。
+- `kw_only=True`：生成的 `__init__` 只接受关键字参数，调用时必须写出参数名。字段一多，按位置传参很容易把顺序写错，强制写名字能避免这类错误，也让以后增删字段更安全。
+- `__post_init__`：自动生成的 `__init__` 执行完之后，会自动调用类中定义的 `__post_init__` 方法（如果有的话）。适合做参数校验，或者根据已有字段算出派生字段。
+
+```python
+from dataclasses import dataclass, field
+
+@dataclass(slots=True, kw_only=True)
+class Knight:
+    name: str
+    power: int
+    skills: list = field(default_factory=list)
+    level: str = field(init=False)   # 不由调用者传入，在 __post_init__ 中算出
+
+    def __post_init__(self):
+        if self.power < 0:
+            raise ValueError("内力不能为负数")
+        self.level = "绝顶高手" if self.power >= 90 else "江湖好手"
+
+k = Knight(name="西门吹雪", power=100)
+print(k)
+# 输出: Knight(name='西门吹雪', power=100, skills=[], level='绝顶高手')
+# Knight("西门吹雪", 100) 会抛 TypeError，因为 kw_only 要求写出参数名
+```
+
+如果类同时用了 `frozen=True`，在 `__post_init__` 里给派生字段赋值时不能直接写 `self.level = ...`（会被冻结机制拦下），要用 `object.__setattr__(self, "level", ...)` 绕过。
+
+### ClassVar 与 InitVar
+
+类体里写的带类型提示的变量，默认都会被当成字段。但有两种情况需要排除在外：
+
+- `ClassVar`（来自 `typing`）：标记类变量。它不属于任何一个实例，不会出现在生成的 `__init__`、`__repr__` 和相等比较里，比如用来统计一共创建了多少个侠客。
+- `InitVar`（来自 `dataclasses`）：只作为 `__init__` 的参数传入、转交给 `__post_init__` 使用，本身不保存为字段。适合那种“构造时需要、之后用不着”的输入。
+
+```python
+from dataclasses import dataclass, field, InitVar
+from typing import ClassVar
+
+@dataclass
+class Knight:
+    name: str
+    bonus: InitVar[int] = 0          # 只在构造时用，不保存
+    power: int = field(init=False)   # 由 bonus 算出的真正字段
+    total: ClassVar[int] = 0         # 类变量，不是字段
+
+    def __post_init__(self, bonus):
+        self.power = 50 + bonus
+        Knight.total += 1
+
+k = Knight("西门吹雪", bonus=50)
+print(k)            # 输出: Knight(name='西门吹雪', power=100)，没有 bonus 和 total
+print(Knight.total) # 输出: 1
+```
+
+### 数据类与 NamedTuple、TypedDict、Pydantic 的分工
+
+“保存一组带名字的数据”有好几种工具，它们的区别不在语法，而在语义：
+
+| 工具 | 本质 | 适合的场景 |
+| --- | --- | --- |
+| `@dataclass` | 普通的类 | 程序内部的数据容器，需要方法、默认值、可变或不可变都行 |
+| `NamedTuple` | 元组的子类，不可变 | 数据本质上是元组：需要解包、按下标访问、做字典键，如坐标、数据库查询的一行 |
+| `TypedDict` | 运行时就是普通字典 | 数据本质上是字典：JSON 解析结果、`**kwargs` 的形状；类型提示只供静态检查，运行时不做任何校验 |
+| Pydantic（第三方库） | 带运行时校验的模型类 | 数据来自外部输入（API 请求、配置文件）：需要在运行时校验类型、转换格式、报告错误 |
+
+一个简单的判断顺序：数据来自外部、需要校验，用 Pydantic；数据要保持字典或元组的形态，用 `TypedDict` 或 `NamedTuple`；其余情况，也就是程序内部自己产生、自己消费的数据，`@dataclass` 是稳妥的默认选择。
 
 
 

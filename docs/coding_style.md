@@ -7,7 +7,7 @@ Python 的编码风格广泛遵循一种名为 PEP 8 的风格指南。PEP 8，�
 这个规范非常详尽，条目繁多，这里提取一些最主要的指导原则：
 
 - 缩进： 使用 4 个空格进行缩进，不建议使用制表符（Tab）。每级缩进应为 4 个空格。
-- 行宽： 每行代码建议不超过 79 个字符，这样有利于在小屏幕上查看，也便于并排放置多个文件。对于长的表达式，应适当换行，并保持逻辑上的连贯。
+- 行宽： PEP 8 建议每行不超过 79 个字符，这样有利于在小屏幕上查看，也便于并排放置多个文件；不过今天主流格式化工具（Black、Ruff）的默认行宽是 88。79 还是 88，下文会专门讲。无论选哪个，长表达式都应适当换行，并保持逻辑上的连贯。
 - 空行： 顶层定义之间空两行，如类定义。方法定义之间空一行。在函数中也应该添加必要的空行来区分逻辑段落。
 - 导入： 导入语句应该分行书写。导入顺序：标准库导入、相关第三方导入、本地应用/库特定导入，每一组之间用空行分隔。建议每行只导入一个模块。但对于从模块中导入具体对象（如 from subprocess import Popen, PIPE），可以在一行中导入多个名称。对于启动慢、依赖重型库的程序，还可以用 Python 3.15 的延迟导入（`lazy import`，详见[模块](module)一节）把真正的加载推迟到第一次使用。
 - 空格： 赋值（`=`）、比较（`==`, `!=` 等）、算术运算符（`+`, `-` 等）的两侧通常应各添加一个空格。例外情况： 在函数的参数列表中，用于指定默认值或关键字参数的 `=` 号两侧不应有空格（例如：`def func(key=value):`）。函数参数列表、索引或切片的括号内侧也不应有空格。
@@ -17,30 +17,76 @@ Python 的编码风格广泛遵循一种名为 PEP 8 的风格指南。PEP 8，�
 
 ## 自动格式化代码
 
-现在有很多工具可以帮我们自动化格式化程序代码，让代码风格保持一致，提高代码可读性。这些工具可以自动地调整代码的格式，如缩进、空格、换行等，使代码更加整洁和标准化。
+靠人肉对齐风格是靠不住的：今天你多敲一个空格，明天他少空一行，代码库很快就花了。现代做法是把风格交给工具，并且分清两类工具各管什么：
 
-### PyCharm 自带的代码格式化工具
+* **检查工具（linter）**：读代码、挑毛病——未使用的导入、未定义的变量、不符合规范的写法等等。它主要负责「报告」，其中一部分问题能自动修复。比如大名鼎鼎的 Flake8 就是 linter，它**不是**格式化工具，不会替你重排代码版式。
+* **格式化工具（formatter）**：不挑毛病，只管版式——缩进、空格、换行、引号，一键把代码重排成统一模样。Black 是这一类的代表。
 
-PyCharm 是一款流行的 Python 集成开发环境（IDE），提供了许多强大的功能，其中包括代码自动化格式化。PyCharm 自带了代码格式化的功能，可以轻松地对代码进行格式化，使其符合PEP 8等编码规范。
+过去一个项目往往要同时装 Flake8（检查）、isort（排导入顺序）、pyupgrade（把旧语法升级成新写法）、Black（格式化）一串工具，配置散落各处。现在的事实标准是把这些收拢到一个工具里：**Ruff**。
 
-如果需要手动格式化一个 Python 文件，可以在打开的 Python 文件中，选择 Code -> Reformat Code 或使用快捷键（在大多数情况下是 Ctrl+Alt+L 在Windows/Linux上，Option+Command+L 在MacOS上）。然后文件就会被按照规范格式化。
+### Ruff：一个工具顶一串
 
-我们也可以设置自动在保存时格式化文件，这样就不需要手动调整了。进入 File -> Settings（或 PyCharm -> Preferences 在 MacOS 上）。在 Tools -> Actions on Save 中，勾选 Reformat code 选项，就可以让 PyCharm 自动格式化代码文件。
-
-### 使用第三方的代码格式化工具
-
-如果觉得 IDE 自带的工具不够好，我们还可以使用其它一些工具对代码进行格式化。此外，在 VSCode 中，微软推荐使用独立的格式化扩展。点击左侧扩展图标，搜索并安装 "Black Formatter" 扩展（由 Microsoft 发布）。安装完成后，在设置中将 Default Formatter 选为 Black Formatter 即可使用。
-
-常用的代码格式化工具有很多，比如 Black、Flake8、autopep8 和 YAPF 等等。以 Black 为例，我们在使用它之前需要先安装：
+Ruff 用 Rust 写成，快得离谱（比传统工具快几十倍，整个项目扫一遍也就是眨眼的功夫）。它有两条主命令，正好对应上面两类工具：
 
 ```sh
-pip install black
+pip install ruff        # 用 uv 管理项目的话：uv add --dev ruff
+
+ruff check .            # 检查：相当于 Flake8 + isort + pyupgrade 等一串 linter
+ruff check --fix .      # 检查并自动修复能修的问题（排好导入、升级旧语法……）
+ruff format .           # 格式化：风格与 Black 兼容
+ruff format --check .   # 只验证是否已格式化、不改文件，CI 里用这个
 ```
 
-在 PyCharm 中，进入 File -> Settings -> Tools -> External Tools。点击 "+" 添加新工具。在 “Name” 字段中输入工具名（Black）。在 “Program” 字段中输入工具的路径（可能需要在终端中运行 which black（MacOS/Linux）或 where black（Windows）来找到路径）。在 “Arguments” 字段中输入 $FilePath$。在 “Working directory” 字段中输入 $ProjectFileDir$。完成后，就可以通过 Tools -> External Tools -> Black 来运行 Black 格式化。
+配置统一写在项目根目录的 `pyproject.toml` 里，跟着代码一起进版本库，谁克隆下来都是同一套标准：
 
-在 VSCode 中的设置也比较类似，点击 VSCode 左侧边栏的扩展图标。搜索 “Python” 并选择由 Microsoft 发布的 Python 扩展，点击安装。然后选择格式化工具如 Black。之后就可以使用了。
+```toml
+[tool.ruff]
+line-length = 88            # 行宽，见下文 79 与 88 的取舍
+target-version = "py312"    # 项目支持的最低 Python 版本
 
+[tool.ruff.lint]
+# E/F 是 pycodestyle 与 pyflakes 类问题，I 管导入排序（isort），
+# UP 把旧语法升级为新写法（pyupgrade），B 是 bugbear 的常见坑
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.format]
+quote-style = "double"      # 字符串统一用双引号
+```
+
+注意 Ruff 默认只开启最基础的几类检查，导入排序（`I`）、语法升级（`UP`）这类规则要像上面这样显式打开，它才真正顶替掉 isort 和 pyupgrade。规则集也不必贪多：先开上面这几组，团队用顺手了再往里加。
+
+Black 怎么办？已经在用 Black 的项目完全可以继续用，`ruff format` 的风格本来就与它兼容，将来想迁移成本也很低；新项目则直接 Ruff 一把梭，少维护几个工具。至于 autopep8、YAPF 这些老牌格式化工具，今天新项目基本没人选了，知道名字即可。
+
+### 行宽：79 还是 88
+
+前面埋了个伏笔：PEP 8 写的是 79，Black 和 Ruff 默认却是 88，这不矛盾吗？
+
+79 是上世纪终端宽度时代的产物，PEP 8 自己也留了口子，允许团队在达成一致的前提下放宽。Black 当年选 88（大约比 79 宽一成），理由很实际：今天的屏幕宽得多，88 仍然能并排打开两个文件，同时少了许多因为差一两个字符就被迫折行的难看断行。Ruff 沿用了这个默认值，所以 88 已经是社区的事实标准。
+
+本书的建议：**新项目就用默认的 88**，省心且与大多数开源项目一致；只有当项目明确要求严格遵循 PEP 8（比如给某些老牌库贡献代码）时，才在配置里把 `line-length` 改成 79，格式化工具会自动按 79 折行。真正重要的是全项目只用一个数字、写进配置文件，而不是每人心里一个标准。顺带一提，行宽对格式化工具是「尽量不超过」的目标而非铁律：超长的字符串、URL 之类它不会硬拆，这类行要不要报警，由检查规则 `E501` 单独决定。
+
+### 编辑器里：保存时自动跑
+
+工具装好了，还要让它在写代码时就发挥作用，而不是等提交前才想起来。现代流程是装官方扩展、打开「保存时格式化」，剩下的交给编辑器：
+
+* **VS Code**：安装 Astral 发布的官方 Ruff 扩展（再加上微软的 Python 扩展），然后在 `settings.json` 里指定用 Ruff 做格式化并在保存时自动修复：
+
+```json
+"[python]": {
+    "editor.defaultFormatter": "charliermarsh.ruff",
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+        "source.fixAll.ruff": "explicit",
+        "source.organizeImports.ruff": "explicit"
+    }
+}
+```
+
+* **PyCharm**：新版已经内置 Ruff 集成（旧版可从插件市场安装 Ruff 插件），在 Settings 里启用后，勾选保存时运行检查与格式化即可；它自带的 Reformat Code（Ctrl+Alt+L，macOS 上是 Option+Command+L）也能用，但团队项目最好统一到 Ruff 这套写在 `pyproject.toml` 里的标准上，免得每个人的 IDE 各排各的。
+
+（注：很老的 PyCharm 版本没有 Ruff 集成时，人们会在 Tools -> External Tools 里手工把格式化工具挂上去调用。如今官方集成已经齐备，这套手工流程只在维护古董环境时才用得上，不必再学。）
+
+最后把同样的命令搬进流水线：本地用 pre-commit 钩子在提交前自动跑 `ruff check --fix` 和 `ruff format`，CI 里跑 `ruff check` 加 `ruff format --check` 兜底。这样「在我机器上明明是整齐的」这类争论就不会发生了——标准只有一份，写在仓库里，机器执行，不靠自觉。
 
 ## The Zen of Python
 
