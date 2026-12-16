@@ -98,6 +98,20 @@ except (ZeroDivisionError, ValueError) as e:
     print("出现了异常!")
     print(e)
 ```
+
+有一种写法要特别避免：不写任何异常类型的裸 `except:`。它会捕获一切异常，包括用户按 Ctrl+C 产生的 KeyboardInterrupt、以及程序退出用的 SystemExit——也就是说，用户想中断程序都中断不了，错误也被悄悄吞掉，排查起来极其困难。哪怕确实想捕获“几乎所有”异常，也要写 `except Exception:`，因为 KeyboardInterrupt 和 SystemExit 不属于 Exception 的子类，不会被它误伤。
+
+反过来，如果某个异常出现了也无所谓、明确就是想忽略它，不要写一个空的 except 块，用 `contextlib.suppress` 把意图写清楚：
+
+```python
+import contextlib
+import os
+
+with contextlib.suppress(FileNotFoundError):
+    os.remove("temp.txt")   # 文件不存在也没关系，删不掉就算了
+```
+
+这样读代码的人一眼就知道：这里的 FileNotFoundError 是被有意忽略的，而不是漏处理了。
     
 ### else 子句
 
@@ -151,7 +165,7 @@ finally:
 
 上面的示例程序中，在 try 代码块中，使用 open 函数以只读模式打开了 "sample.txt" 文件，并将返回的文件对象赋值给变量 file。任何打开的文件都必须被关闭，调用 file.close() 可以关闭文件。但是，把 file.close() 写在 try 块中是不安全的，因为一旦 file.close() 语句之前的任何代码出现了异常，程序就会跳过这一句，导致文件没有被关闭。
 
-正确的方法是把 file.close() 写在 finally 字句中，这样不论是否有异常，程序都会调用它并关闭文件。
+正确的方法是把 file.close() 写在 finally 子句中，这样不论是否有异常，程序都会调用它并关闭文件。
 
 需要注意的是，把 `file.close()` 写在整个 `try except` 语句之后，同样是不安全的。因为在 `try except` 语句中，可能还存在有没被捕获的异常，或者它主动抛出了其他异常，这些都会导致 `try except` 语句之后的代码被跳过。只有写在 `finally` 子句中才安全。
 
@@ -170,6 +184,8 @@ except FileNotFoundError:
 # 由于上面的语句中又出现了没有被处理的异常（ValueError），下面的关闭文件操作不会被执行
 file.close()    
 ```
+
+这个反例还有一个隐藏问题：如果 open() 本身就失败了（比如文件不存在），变量 file 根本没有被赋值，那么最后的 `file.close()` 还会再抛一个 NameError，把真正的错误原因掩盖掉。前面正确示例里先写 `file = None` 并在 finally 中判断 `if file:`，正是为了避免这一点。当然，实际代码中更推荐用 [with 语句](file_io#with-语句)打开文件，关闭的问题就不用自己操心了。
 
 ### 不要在 finally 语句中使用 return
 
@@ -200,7 +216,7 @@ def dangerous_func():
         return 0  # finally 的 return 会强行覆盖结果
 ```
 
-因此，最佳实践是：可以在 try 中 return，但千万不要在 finally 中写 return 语句。
+因此，最佳实践是：可以在 try 中 return，但千万不要在 finally 中写 return 语句。同理，finally 中的 break、continue 也会吞掉正在传播的异常，一样不要写。新版本的 Python（3.14 起）会对 finally 中的 return、break、continue 发出 SyntaxWarning，将来甚至可能直接报错。记住一条：finally 只做清理，不改变程序的走向。
 
 
 ## 主动触发异常
@@ -215,6 +231,57 @@ if x < 0:
 上面的代码在发现变量小于零时，会主动抛出一个 ValueError 异常。
 
 通过在代码中检查错误条件并主动抛出异常，我们可以确保程序不会在不合适的状态下继续执行。我们还可以为异常提供明确的错误消息，阐明错误原因，从而在异常发生时更快定位问题。在某些情况下，抛出异常也可以作为一种强制退出函数的方法，让函数不再继续执行。
+
+### 重新抛出与异常链
+
+在 except 块里写一个不带任何参数的裸 `raise`，会把当前正在处理的异常原样重新抛出，保留它完整的堆栈信息。典型场景是：先记录一下日志，然后让异常继续向上传播，交给更上层的代码处理。
+
+```python
+try:
+    risky_operation()
+except ValueError:
+    print("记录日志：操作失败")
+    raise   # 原样重抛，不要写 raise e，那会重置堆栈、丢失原始出处
+```
+
+有时候我们想把底层异常转换成更贴合当前层次的异常，比如把解析失败的 ValueError 换成自己定义的 ConfigError。这时用 `raise ... from ...` 显式建立异常链，原始异常保存在新异常的 `__cause__` 属性里，打印堆栈时也会显示“The above exception was the direct cause of the following exception”，来龙去脉一清二楚：
+
+```python
+try:
+    port = int(config_text)
+except ValueError as e:
+    raise ConfigError("端口配置不是数字") from e
+```
+
+如果在 except 块里抛新异常时不写 `from`，Python 也会自动把原异常记在新异常的 `__context__` 里（隐式链），堆栈中显示为“During handling of the above exception, another exception occurred”。如果明确不想让读者看到这层关联，可以写 `raise ... from None` 切断显示。
+
+Python 3.11 起，异常对象还有一个 `add_note()` 方法，可以在异常传播途中给它附加说明文字，这些说明会出现在堆栈信息的末尾，适合补充“当时正在处理哪个文件”之类的上下文：
+
+```python
+try:
+    process(filename)
+except ValueError as e:
+    e.add_note(f"处理文件 {filename} 时出错")
+    raise
+```
+
+### 异常组 ExceptionGroup 与 except*
+
+有些场景下一次操作会同时产生多个异常，比如并发执行多个任务、或校验一份配置时发现好几处错误。Python 3.11 引入了异常组 `ExceptionGroup`，把多个异常打包成一个抛出来；捕获时用带星号的 `except*` 按类型把组里的异常拆开分别处理：
+
+```python
+try:
+    raise ExceptionGroup("校验失败", [
+        ValueError("端口不是数字"),
+        TypeError("主机名类型错误"),
+    ])
+except* ValueError as eg:
+    print("数值问题：", eg.exceptions)
+except* TypeError as eg:
+    print("类型问题：", eg.exceptions)
+```
+
+注意 `except*` 后面拿到的 eg 仍然是一个异常组（只包含匹配上的那部分异常），可以通过 `eg.exceptions` 拿到里面的各个异常。没有被任何 `except*` 处理的剩余异常会继续向外传播。初学阶段知道有这个机制即可，写并发代码时它会变得很重要。
     
 ## 自定义异常
 
@@ -237,6 +304,7 @@ class EmployeeError(Exception):
 class EmployeeNotFound(EmployeeError):
     """表示没有找到某个员工。"""
     def __init__(self, employee_id):
+        super().__init__(f"没有找到员工号为： {employee_id} 的员工。")
         self.employee_id = employee_id
 
     def __str__(self):
@@ -245,11 +313,14 @@ class EmployeeNotFound(EmployeeError):
 class InvalidSalary(EmployeeError):
     """表示工资包含无效数据，比如是负数等。"""
     def __init__(self, salary_value):
+        super().__init__(f"无效的工资数： {salary_value}。 工资必须在 500 到 50000 之间。")
         self.salary_value = salary_value
 
     def __str__(self):
         return f"无效的工资数： {self.salary_value}。 工资必须在 500 到 50000 之间。"
 ```
+
+注意上面两个 `__init__` 里都调用了 `super().__init__(...)`，把错误消息传给父类。这样异常的 `args`、默认的字符串表示、以及堆栈里打印的消息都是完整的；如果只保存自己的属性而不调用父类的 `__init__`，`str(e)` 和 `e.args` 就会是空的，日志和调试时容易丢信息。
 
 一旦定义了自定义异常，我们可以像使用内置异常一样使用它们：
 
@@ -284,7 +355,7 @@ def set_salary(employee_id, salary):
 
 异常处理机制有很明显的优点，它有清晰的处理逻辑，可以携带详细的错误信息，可以支持复杂的处理流程。但它也有缺点，最主要的缺点是有额外的性能开销，毕竟它要携带更多的数据，和控制更复杂的跳转逻辑。从代码的可读性考虑，异常处理机制更清晰明了；但是追求极致性能的程序可能更适合使用返回值作为错误处理机制。
 
-需要注意的是，Python 的异常处理机制经过了优化，在不发生异常的情况下，try 块的运行效率非常高（几乎没有额外开销）。因此，Python 社区非常推崇 EAFP（Easier to Ask for Forgiveness than Permission，请求原谅比请求许可更容易）的编程风格：先尝试执行操作，出了错再处理，而不是到处写 if 检查。这种风格通常比处处检查返回值更高效、更整洁。
+需要注意的是，从 Python 3.11 起，try 块是“零成本”的：只要不真的抛出异常，进入和退出 try 几乎没有任何额外开销。贵的是抛异常本身——构造异常对象、展开堆栈、跳转到处理代码都要花时间。所以判断标准是：如果异常只是偶尔发生的意外情况，用 try 完全没问题；如果“出错”是每秒发生成千上万次的正常流程（比如拿异常当循环结束信号），那就该改用返回值或事前检查。因此，Python 社区非常推崇 EAFP（Easier to Ask for Forgiveness than Permission，请求原谅比请求许可更容易）的编程风格：先尝试执行操作，出了错再处理，而不是到处写 if 检查。这种风格通常比处处检查返回值更高效、更整洁。
 
 ### 错误信息
 

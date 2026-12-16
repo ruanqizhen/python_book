@@ -18,7 +18,11 @@ In this example, `"r"` specifies that the file should be opened in read-only mod
 * `"w"`: Write-only mode. If the file exists, Python clears its contents before writing; if it doesn't, a new file is created.
 * `"a"`: Append mode. Writes data to the end of the file without altering existing content. If the file doesn't exist, Python creates it.
 * `"b"`: Binary mode. Indicates the file contains binary data (bytes) rather than plain text. Must be combined with other modes, such as `"rb"` or `"wb"`.
+* `"t"`: Text mode. This is the default and is usually omitted; writing it, as in `"rt"`, only makes the intent explicit.
+* `"+"`: Read-and-write mode, combined with another mode: `"r+"` reads and writes an existing file, `"w+"` reads and writes after clearing it.
 * `"x"`: Exclusive creation mode. Opens a file for writing only if it does not already exist. If it does, a `FileExistsError` is raised.
+
+In text mode, two further arguments are common: `encoding` selects the character encoding (see below), and `errors` decides what happens to bytes that cannot be decoded. The default, `errors="strict"`, raises an error; for text from untrusted sources you can use `errors="replace"` to substitute `�` for bad bytes, or `errors="ignore"` to skip them. For example: `open("data.txt", encoding="utf-8", errors="replace")`.
 
 ### Closing a File
 
@@ -211,7 +215,9 @@ num_from_bytes = int.from_bytes(byte_seq, 'big')
 print(num_from_bytes)              # Output: 16909060
 ```
 
-Byte order, or *endianness* (Big Endian and Little Endian), is critical when converting numeric types. You must use the same byte order for both encoding and decoding. 
+Converting negative numbers requires the `signed=True` argument on both sides: `(-1).to_bytes(2, 'little', signed=True)` gives `b'\xff\xff'`, and `int.from_bytes(b'\xff\xff', 'little', signed=True)` turns it back into `-1`. Without `signed=True`, a negative number cannot be converted at all, and positive values are read back as unsigned.
+
+Byte order, or *endianness* (Big Endian and Little Endian), is critical when converting numeric types. You must use the same byte order for both encoding and decoding.
 
 The terms "Big Endian" and "Little Endian" originate from Jonathan Swift's satirical novel *Gulliver's Travels*, in which two political factions debate whether boiled eggs should be cracked at the larger end ("Big-Endians") or the smaller end ("Little-Endians"). In computer architecture:
 * **Big Endian**: Stores the Most Significant Byte (MSB) at the lowest memory address. The integer `0x12345678` is stored as `12 34 56 78`.
@@ -257,6 +263,20 @@ unpacked_data = struct.unpack('I d', packed_data)
 print(unpacked_data)  # Output: (12345, 3.141592654)
 ```
 
+There is a trap hidden here: with no prefix in the format string, `struct` uses the machine's native byte order and **alignment** rules. In `'I d'` above, `I` takes 4 bytes and `d` takes 8 bytes with 8-byte alignment, so 4 padding bytes are inserted in between — 16 bytes in total, not the intuitive 12. Another machine may align differently again. Whenever data is written to a file or sent over a network, prefix the format string to pin the layout down: `<` means little-endian, standard sizes, no padding; `>` means big-endian, standard sizes, no padding; `=` means native byte order with standard sizes; `@` is the default native alignment.
+
+```python
+import struct
+
+print(struct.calcsize('I d'))    # Output: 16 — native alignment, 4 padding bytes in the middle
+print(struct.calcsize('<Id'))    # Output: 12 — little-endian, no padding, 4 + 8
+
+packed_data = struct.pack('<Id', 12345, 3.141592654)
+print(struct.unpack('<Id', packed_data))  # Output: (12345, 3.141592654)
+```
+
+Rule of thumb: binary data exchanged between machines or programs always gets a `<` or `>` prefix in its format string.
+
 ### Complex Data Types and Byte Sequences
 
 Converting complex objects (like lists, dictionaries, or custom class instances) into a flat byte stream is called **serialization** (or data flattening). Rebuilding objects from a byte stream is **deserialization**. Serialization is used for saving program state to disk, caching, or transmitting data over a network.
@@ -296,6 +316,59 @@ with open('data.json', 'r', encoding='utf-8') as f:
     read_data = json.load(f)
 ```
 
+The `ensure_ascii=False` above writes non-ASCII characters as themselves; without it (the default is `True`), they are escaped into `\uXXXX` sequences — still valid JSON, but unreadable for humans. Adding `indent=2` pretty-prints the output across indented lines, which suits configuration files people will read; without `indent` the output is one compact line, which suits machine-to-machine transfer:
+
+```python
+text = json.dumps(data, ensure_ascii=False, indent=2)
+print(text)
+# Output:
+# {
+#   "name": "Alex",
+#   "age": 25,
+#   "is_student": true
+# }
+```
+
+`json.dumps`/`json.loads` work on strings while `json.dump`/`json.load` work on file objects; the two pairs take essentially the same arguments.
+
+### CSV Files
+
+Tabular data is often stored as CSV (spreadsheet exports, database dumps, and so on). Never build or split CSV lines by joining and splitting on commas yourself: a field may itself contain commas, quotes, or newlines. The standard library `csv` module handles that escaping correctly:
+
+```python
+import csv
+
+# Writing: newline='' must not be omitted
+with open('scores.csv', 'w', newline='', encoding='utf-8') as f:
+    writer = csv.writer(f)
+    writer.writerow(['name', 'score'])
+    writer.writerow(['Alice', 90])
+    writer.writerow(['Bob', 85])
+
+# Reading
+with open('scores.csv', newline='', encoding='utf-8') as f:
+    reader = csv.reader(f)
+    for row in reader:
+        print(row)   # each row is a list of strings, e.g. ['Alice', '90']
+```
+
+Always open CSV files with `newline=''` — the `csv` module documentation insists on it: it hands all newline handling to the `csv` module, and without it files written on Windows gain spurious blank lines and fields containing newlines are read back wrongly. Note also that every field comes back as a string; convert numbers yourself with `int()` or `float()`. When the file has a header row, `csv.DictReader`/`csv.DictWriter` read and write by column name, which is harder to get wrong.
+
+### TOML Configuration Files
+
+Modern Python projects commonly use TOML for configuration (the `pyproject.toml` from the [Modules](module) chapter, for example). Since Python 3.11 the standard library includes `tomllib` for reading TOML. Note that it only reads, never writes, and the file must be opened in **binary mode**:
+
+```python
+import tomllib
+
+with open('pyproject.toml', 'rb') as f:   # must be 'rb', not 'r'
+    config = tomllib.load(f)
+
+print(config['project']['name'])
+```
+
+The result is ordinary dictionaries and lists, used exactly like data read from JSON.
+
 ## Handling File Exceptions
 
 File I/O operations are highly prone to runtime errors: files might not exist, directories might be read-only, or the disk might run out of space. You should always wrap file operations in a `try` ... `except` block to prevent crashes:
@@ -309,11 +382,13 @@ except FileNotFoundError:
     print("File not found!")
 except PermissionError:
     print("No permission to access the file!")
-except IOError:
+except OSError:
     print("Input/Output error occurred!")
 finally:
     print("Completed clean-up checks.")
 ```
+
+Note that the last handler catches `OSError`, the modern spelling. The `IOError` you will see in older code is an alias for the very same exception class; new code should write `OSError`. `FileNotFoundError` and `PermissionError` are subclasses of `OSError`, so the specific handlers must come first and `OSError` last as the catch-all.
 
 ## In-Memory Files
 
@@ -396,6 +471,25 @@ exists = p.exists()
 # Check path type
 is_dir = p.is_dir()
 is_file = p.is_file()
+
+# Parts of the file name
+stem = p.stem      # 'file' — the file name without its extension
+suffix = p.suffix  # '.txt' — the extension, dot included
+```
+
+`pathlib` can also read and write whole files, create directories, and delete files in one line, with no manual open/close:
+
+```python
+from pathlib import Path
+
+p = Path('folder/subfolder/file.txt')
+
+p.parent.mkdir(parents=True, exist_ok=True)  # create parent directories too; no error if they exist
+p.write_text('Hello, world', encoding='utf-8')  # write the whole file (overwriting)
+content = p.read_text(encoding='utf-8')         # read the whole file
+print(content)                                  # Output: Hello, world
+
+p.unlink(missing_ok=True)  # delete the file; missing_ok=True means no error if it is already gone
 ```
 
 Comparing paths:
@@ -430,46 +524,44 @@ print(f"Data written to temporary file: {temp_file_path}")
 
 Setting `delete=False` ensures that the temporary file is not deleted automatically when closed, allowing other parts of your code to access it.
 
+Since Python 3.12 there is a finer-grained option, `delete_on_close`: combined with `delete=True`, it keeps the file after closing and deletes it only when the `with` block exits (or the object is garbage-collected). The typical case is Windows, where you need to hand a temporary file's path to another program: while the file is still open the other program cannot open it, and once closed it would normally be deleted — `delete_on_close=False` resolves exactly that dilemma.
+
 ### Finding Specific File Types
 
-To find files matching a specific pattern inside a directory (like searching for all `.txt` files), you can use the built-in `glob` module. It acts as a pattern-matching utility:
+To find files matching a pattern inside a directory (all `.txt` files, say), use `pathlib`'s `glob()` method, which matches file names against wildcards (`*`, `?`, `[]`, and so on — not regular expressions). Its sibling `rglob()` searches all subdirectories recursively:
 
 ```python
-import glob
+from pathlib import Path
 
-# Find all .txt files in a directory
-for filepath in glob.glob('/path/to/folder/*.txt'):
+folder = Path('/path/to/folder')
+
+# .txt files in this folder only
+for filepath in folder.glob('*.txt'):
+    print(filepath)
+
+# .txt files in folder and every subfolder
+for filepath in folder.rglob('*.txt'):
+    print(filepath)
+
+# Every file whose name starts with "f" (recursive)
+for filepath in folder.rglob('f*'):
     print(filepath)
 ```
 
-The `glob()` function returns a list of paths. If you are handling large numbers of files, use `iglob()`, which returns an iterator to process matches lazily:
-
-```python
-import glob
-
-for filepath in glob.iglob('/path/to/folder/*.txt'):
-    print(filepath)
-```
-
-To search recursively through all subdirectories, use the `**` path wildcard and set `recursive=True`:
-
-```python
-import glob
-
-# Find all files starting with "f" in all subfolders
-for filepath in glob.glob('/path/to/folder/**/f*', recursive=True):
-    print(filepath)
-```
+Each result is a `Path` object, ready for the `.read_text()`, `.suffix`, and other methods introduced above, keeping the style uniform. Older code walks directories by hand with `os.walk()` or searches with the `glob` module's `glob.glob()`; they do the same job, but new code should prefer `pathlib`.
 
 ### Deleting Files
 
-To delete files, use the `os.remove()` function:
+Besides creating, reading, and writing files, you will sometimes need to delete one. `pathlib`'s `unlink()` method does exactly that:
 
 ```python
-import os
+from pathlib import Path
 
-file_path = '/path/to/your/file.txt'
+file_path = Path('/path/to/your/file.txt')
 
-if os.path.exists(file_path):
-    os.remove(file_path)
+# missing_ok=True: no error if the file does not exist,
+# so there is no need to check first and delete second
+file_path.unlink(missing_ok=True)
 ```
+
+The `os.remove()` common in older code does the same job but raises an error unless you first check with `os.path.exists()`; prefer the `pathlib` form in new code. To delete an empty directory use `rmdir()`, and to delete a whole directory tree use `shutil.rmtree()` from the standard library — double-check the path before either.

@@ -18,7 +18,11 @@ file = open("filename.txt", "r")
 * "w": 写入模式，如果文件已经存在，则清空内容后写入数据；否则创建一个新文件。
 * "a": 追加模式，如果文件存在，数据将被追加到文件末尾；否则创建新文件。
 * "b": 二进制模式，表示文件中的数据是二进制字节数据。它需要与其他模式结合使用，如 "rb" 或 "wb"。
+* "t": 文本模式，这是默认模式，通常省略不写，写出来只是为了强调，如 "rt"。
+* "+": 读写模式，与其它模式组合使用，如 "r+" 表示可读可写（文件须存在），"w+" 表示可读可写并先清空文件。
 * "x": 排他模式，表示文件不能预先存在。只有当文件不存在时，才会创建新文件并打开。
+
+文本模式下还有两个常用参数：`encoding` 指定编码（见下文），`errors` 指定遇到无法解码的字节时怎么办。默认 `errors="strict"` 会直接报错；处理来源不可靠的文本时可以写 `errors="replace"`，把坏字节替换成 `�`，或 `errors="ignore"` 直接跳过。例如 `open("data.txt", encoding="utf-8", errors="replace")`。
 
 ### 关闭文件
 
@@ -222,6 +226,8 @@ num_from_bytes = int.from_bytes(byte_seq, 'big')
 print(num_from_bytes)              # 输出: 16909060
 ```
 
+转换负数时要加上 `signed=True` 参数，`to_bytes` 和 `from_bytes` 两边都要加：`(-1).to_bytes(2, 'little', signed=True)` 得到 `b'\xff\xff'`，再用 `int.from_bytes(b'\xff\xff', 'little', signed=True)` 转回 -1。不加 `signed=True` 时，负数无法转换会报错，正数则会被当作无符号数解读。
+
 转换过程中的字节序，大端（Big Endian）和小端（Little Endian），对于数字类型非常重要，转换和逆转换时要使用相同的字节序。大端和小端这两个名字来自小说《格列佛游记》。小说中的一个国家分成两派，一派认为扒鸡蛋壳，应该先敲碎鸡蛋的大头，被称为“大端派”；另一派认为，应该敲小头，被称为“小端派”。在计算机科学中，大端和小端用于描述字节序，也就是数据在内存中如何存储：
 
 * 在大端模式中，字节的存储是从最高有效字节（MSB）到最低有效字节（LSB）的顺序。也就是低地址位存高位数据。例如，数字 `0x12345678` 在内存中的存储顺序为 `12 34 56 78`。
@@ -269,6 +275,20 @@ unpacked_data = struct.unpack('I d', packed_data)
 print(unpacked_data)  # 输出： (12345, 3.141592654)
 ```
 
+但这里藏着一个坑：格式字符串不写前缀时，struct 使用本机的字节序和**对齐**规则。上面的 `'I d'` 中，I 占 4 字节，d 占 8 字节并要求 8 字节对齐，于是中间被塞进 4 字节填充，总共占 16 字节，而不是直觉上的 12 字节。换一台机器，对齐规则还可能不同。只要数据要写入文件或通过网络传输，就必须在格式字符串前加字节序前缀，明确约定布局：`<` 表示小端、标准大小、无对齐填充，`>` 表示大端、标准大小、无对齐填充，`=` 表示本机字节序但标准大小，`@` 是默认的本机对齐方式。
+
+```python
+import struct
+
+print(struct.calcsize('I d'))    # 输出： 16，本机对齐，中间有 4 字节填充
+print(struct.calcsize('<Id'))    # 输出： 12，小端、无填充，4 + 8
+
+packed_data = struct.pack('<Id', 12345, 3.141592654)
+print(struct.unpack('<Id', packed_data))  # 输出： (12345, 3.141592654)
+```
+
+记住：凡是跨机器、跨程序交换的二进制数据，格式字符串一律带 `<` 或 `>` 前缀。
+
 ### 复杂数据类型与字节序列
 
 更复杂的类型，比如列表、元组、字典等通常包含多个数据项。要将它们转换为字节序列，需要序列化这些数据。数据序列化也被称为数据平化，是指把原本结构化的，有多个层次的数据，转换为单一层次的一段连续的数据。这主要是为了便于在内存或硬盘设备中 存储数据，以及通过网络传输数据。序列化可以以多种方式实现，常见的被把数据转换成 JSON、XML等格式。 在 Web 开发中，JSON 是一种非常流行的轻量级数据交换格式，用于序列化和传输数据。
@@ -306,6 +326,59 @@ with open('data.json', 'r', encoding='utf-8') as f:
     read_data = json.load(f)
 ```
 
+上面 `json.dump` 的 `ensure_ascii=False` 表示中文按原样写入；不写这个参数时（默认 True），中文会被转义成 `\u5c0f\u660e` 这样的形式，文件虽然合法，但人没法直接读。再加上 `indent=2`，输出会带缩进分行排版，适合人看的配置文件；不加 indent 则输出成紧凑的一行，适合机器传输：
+
+```python
+text = json.dumps(data, ensure_ascii=False, indent=2)
+print(text)
+# 输出:
+# {
+#   "name": "小明",
+#   "age": 25,
+#   "is_student": true
+# }
+```
+
+`json.dumps`/`json.loads` 处理字符串，`json.dump`/`json.load` 处理文件对象，两对函数的参数基本相同。
+
+### CSV 文件
+
+表格数据常用 CSV 格式保存（Excel、数据库导出等）。不要自己用逗号拼接或拆分字符串，因为字段内容里可能就含有逗号、引号和换行。用标准库的 csv 模块读写，它会正确处理这些转义：
+
+```python
+import csv
+
+# 写入：注意 newline='' 不能省
+with open('scores.csv', 'w', newline='', encoding='utf-8') as f:
+    writer = csv.writer(f)
+    writer.writerow(['姓名', '成绩'])
+    writer.writerow(['张三', 90])
+    writer.writerow(['李四', 85])
+
+# 读取
+with open('scores.csv', newline='', encoding='utf-8') as f:
+    reader = csv.reader(f)
+    for row in reader:
+        print(row)   # 每行是一个字符串列表，如 ['张三', '90']
+```
+
+打开 CSV 文件时必须写 `newline=''`，这是 csv 模块文档明确要求的一点：把换行处理完全交给 csv 模块，否则在 Windows 上写出的文件会出现多余的空行，读到含换行的字段时也会出错。另外注意，读回来的每个字段都是字符串，数字需要自己用 `int()`、`float()` 转换。如果文件带表头，还可以用 `csv.DictReader`/`csv.DictWriter` 按列名读写，更不容易写错列。
+
+### TOML 配置文件
+
+现代 Python 项目的配置文件常用 TOML 格式（比如前面[模块](module)一章提到的 `pyproject.toml`）。从 Python 3.11 起，标准库自带 `tomllib` 可以读取 TOML，注意它只读不写，且必须以**二进制模式**打开文件：
+
+```python
+import tomllib
+
+with open('pyproject.toml', 'rb') as f:   # 必须是 'rb'，不能是 'r'
+    config = tomllib.load(f)
+
+print(config['project']['name'])
+```
+
+解析结果就是普通的字典和列表，用法与 JSON 读出来的数据一样。
+
 ## 处理文件异常
 
 文件读写过程中是非常容易出现各种错误的，比如文件可能不存在、文件没有访问权限、磁盘空间不足、文件格式错误等等。这些错误可能会直接影响到程序的运行效果，甚至会导致程序的崩溃。因此，在文件读写的过程中，异常处理机制是非常重要的。
@@ -319,13 +392,15 @@ except FileNotFoundError:
     print("文件不存在！")
 except PermissionError:
     print("没有文件访问权限！")
-except IOError:
+except OSError:
     print("输入输出错误！")
 finally:
     print("无论是否发生错误都会运行这里。")
 ```
 
 在上面的示例中，我们尝试打开一个名为 "sample.txt" 的文件，并读取其中的内容。如果在这个过程中出现了任何错误，我们就会执行相应的异常处理代码。
+
+注意最后一行写的是 `OSError`，这是现代写法。老代码里常见的 `IOError` 是它的别名，两者指的是同一个异常类，新代码统一写 `OSError`。FileNotFoundError、PermissionError 都是 OSError 的子类，所以 except 的顺序要把具体的写在前面、OSError 兜底写在最后。
 
 
 ## 内存文件
@@ -425,6 +500,25 @@ is_file = p.is_file()
 
 # 分割路径的目录名和文件名
 dir_part, file_part = p.parent, p.name  # 返回 (Path('folder/subfolder'), 'file.txt')
+
+# 文件名各部分
+stem = p.stem      # 返回 'file'，不带扩展名的文件名
+suffix = p.suffix  # 返回 '.txt'，扩展名（含点）
+```
+
+pathlib 还能直接读写整个文件、创建目录、删除文件，一行搞定，不必再自己 open/close：
+
+```python
+from pathlib import Path
+
+p = Path('folder/subfolder/file.txt')
+
+p.parent.mkdir(parents=True, exist_ok=True)  # 连同父目录一起创建，已存在也不报错
+p.write_text('你好，世界', encoding='utf-8')  # 写入整个文件（覆盖）
+content = p.read_text(encoding='utf-8')       # 读出整个文件
+print(content)                                # 输出： 你好，世界
+
+p.unlink(missing_ok=True)  # 删除文件；missing_ok=True 表示文件不存在也不报错
 ```
 
 使用 pathlib 的优势对比：
@@ -462,70 +556,46 @@ print(f"Data has been written to: {temp_file_path}")
 
 使用 tempfile.NamedTemporaryFile 创建了一个临时文件。默认情况下，当临时文件关闭时，它就会被自动删除。如果想保留这个文件，可以设置参数 delete=False。函数返回了临时文件的路径，以后可以使用这个路径来访问或处理该文件。
 
+Python 3.12 起还有一个更细的参数 `delete_on_close`：配合 `delete=True` 使用时，可以让文件在关闭时不立刻删除、而是等到退出 with 块（或垃圾回收）时才删除。典型场景是 Windows 上需要把临时文件的路径传给另一个程序打开——文件还开着的时候别的程序打不开，关掉又被删了，`delete_on_close=False` 正好解决这个两难。
+
 ### 查找特定类型的文件
 
-我们有时候会希望得到一个文件夹下，所有符合某个特征的所有文件，比如找出所有的 `*.txt` 文件。我们可以使用 os 模块提供的函数遍历一个文件夹，比如：
+我们有时候会希望得到一个文件夹下，所有符合某个特征的所有文件，比如找出所有的 `*.txt` 文件。pathlib 的 `glob()` 方法用通配符（`*`、`?`、`[]` 等，注意不是正则表达式）匹配文件名，`rglob()` 则递归搜索所有子文件夹：
 
 ```python
-import os
+from pathlib import Path
 
-# 遍历文件夹
-for root, dirs, files in os.walk('/path/to/folder'):
-    for file in files:
-        # 检查文件扩展名
-        if file.endswith('.txt'):
-            print(os.path.join(root, file))
-```
+folder = Path('/path/to/folder')
 
+# 只找当前文件夹下的 .txt 文件
+for filepath in folder.glob('*.txt'):
+    print(filepath)
 
-上面的程序使用 os.walk() 函数遍历指定的文件夹。对于每个遍历到的文件，然后，使用字符串方法 endswith() 检查文件名是否以 .txt 结尾，如果是，就打印出该文件的完整路径。
+# 递归找 folder 及其所有子文件夹中的 .txt 文件
+for filepath in folder.rglob('*.txt'):
+    print(filepath)
 
-此外，我们也可以使用 glob 模块中的 glob() 函数来查找文件。glob 最早是 UNIX 系统的一个程序，用来匹配文件路径，Python 在其 glob 模块中实现了类似功能。glob() 函数可以使用通配符（`*`、`?`、`[]` 等，注意不是正则表达式）来匹配文件，这样我们就不必再手动检查每个文件了。比如，使用 glob 实现上面示例完全相同的功能：
-
-```python
-import glob
-
-# 假设我们要查找扩展名为 .txt 的文件
-for filepath in glob.glob('/path/to/folder/*.txt'):
+# 找所有以字母 f 开头的文件（递归）
+for filepath in folder.rglob('f*'):
     print(filepath)
 ```
 
-glob() 函数返回的是一个列表，使用同一模块中的 iglob() 函数，可以为搜索结果生成一个迭代器，其它功能完全相同：
-
-```python
-import glob
-
-# 假设我们要查找扩展名为 .txt 的文件
-for filepath in glob.iglob('/path/to/folder/*.txt'):
-    print(filepath)
-```
-
-glob() 函数一个极其强大的功能是它不仅可以搜索单层文件夹，还可以递归搜索所有的子文件夹。在搜索子文件夹的时候，必须使用 `**` 作为路径通配符，并且把参数 recursive 设为 True。比如下面的程序可以找到 "folder" 文件夹及其所有子文件夹中任何以 "f" 字母开头的文件。
-
-```python
-import glob
-
-# 使用 '**' 进行递归搜索
-# 参数 'recursive=True' 是必须的，以启用 '**' 的递归功能
-for filepath in glob.glob('/path/to/folder/**/f*', recursive=True):
-    print(filepath)
-```
+返回的每个结果都是 Path 对象，可以直接接着用 `.read_text()`、`.suffix` 等前面介绍的方法，风格统一。老代码里还会见到用 `os.walk()` 手动遍历目录、或用 `glob` 模块的 `glob.glob()` 查找文件的写法，功能相同，但新代码优先用 pathlib。
 
 
 ### 删除文件
 
-除了创建，读写文件，我们也会需要在适当时候删除一个文件，可以使用 `os.remove()` 函数删除文件：
+除了创建、读写文件，我们也会需要在适当时候删除一个文件。pathlib 的 `unlink()` 方法就是干这个的：
 
 ```python
-import os
+from pathlib import Path
 
-# Specify the file path
-file_path = '/path/to/your/file.txt'
+file_path = Path('/path/to/your/file.txt')
 
-# Check if file exists
-if os.path.exists(file_path):
-    # Delete the file
-    os.remove(file_path)
+# missing_ok=True：文件不存在也不报错，省去先判断再删除的两步
+file_path.unlink(missing_ok=True)
 ```
+
+老代码里常见的 `os.remove()` 功能相同，但要先用 `os.path.exists()` 判断文件是否存在，否则会报错；新代码优先用 pathlib 的写法。删除空目录用 `rmdir()`，递归删除整个目录树用标准库 `shutil.rmtree()`，删除前务必确认路径无误。
 
 

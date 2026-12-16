@@ -103,6 +103,20 @@ except (ZeroDivisionError, ValueError) as e:
     print(e)
 ```
 
+One form must be avoided: a bare `except:` with no exception type. It catches absolutely everything, including the `KeyboardInterrupt` produced when the user presses Ctrl+C and the `SystemExit` used to quit the program — the user cannot even interrupt the program, and real errors are silently swallowed, which makes debugging miserable. Even if you really do want to catch "almost everything", write `except Exception:`: `KeyboardInterrupt` and `SystemExit` are not subclasses of `Exception`, so they will not be caught by mistake.
+
+Conversely, if an exception is genuinely fine to ignore, do not write an empty `except` block; say so explicitly with `contextlib.suppress`:
+
+```python
+import contextlib
+import os
+
+with contextlib.suppress(FileNotFoundError):
+    os.remove("temp.txt")   # fine if the file does not exist
+```
+
+A reader can then see at a glance that this `FileNotFoundError` is being ignored on purpose, not overlooked.
+
 ### The else Clause
 
 An optional `else` clause can be added after the `except` blocks. Code in the `else` block executes only if the code in the `try` block runs without raising any exceptions:
@@ -158,6 +172,8 @@ except FileNotFoundError:
 file.close()
 ```
 
+This counter-example hides a second problem: if `open()` itself fails (the file does not exist, say), the name `file` was never assigned, so the final `file.close()` raises a `NameError` that masks the real cause. That is exactly why the correct example above starts with `file = None` and checks `if file:` in the `finally` block. In real code, prefer opening files with the [with statement](file_io#the-with-statement) and the closing problem takes care of itself.
+
 ### Do Not Use return in a finally Statement
 
 Using a `return` statement inside a `finally` block leads to unexpected and undesirable behavior. Consider this function:
@@ -185,7 +201,7 @@ def dangerous_func():
         return "Everything is fine"  # Swallows the ValueError!
 ```
 
-**Rule of thumb**: Never use `return`, `break`, or `continue` inside a `finally` block.
+**Rule of thumb**: Never use `return`, `break`, or `continue` inside a `finally` block — all three swallow any exception that is on its way out. Recent Python versions (3.14 and later) emit a `SyntaxWarning` for `return`, `break`, and `continue` in a `finally` block, and it may become an error in the future. Keep `finally` for clean-up only; never let it change where the program goes next.
 
 ## Raising Exceptions Actively
 
@@ -197,6 +213,57 @@ if x < 0:
 ```
 
 By validation checking and actively raising exceptions, you prevent your program from running in an invalid state. Providing clear error messages with your raised exceptions helps other developers diagnose and locate issues quickly.
+
+### Re-raising and Exception Chaining
+
+A bare `raise` with no arguments, inside an `except` block, re-raises the exception currently being handled, preserving its full traceback. The typical pattern is to log something and then let the exception keep propagating to a higher layer:
+
+```python
+try:
+    risky_operation()
+except ValueError:
+    print("Logging: operation failed")
+    raise   # re-raise as-is; do not write raise e, which resets the traceback
+```
+
+Sometimes you want to translate a low-level exception into one that fits the current layer — turning a parsing `ValueError` into your own `ConfigError`, say. Use `raise ... from ...` to chain them explicitly: the original exception is stored in the new exception's `__cause__` attribute, and the traceback prints "The above exception was the direct cause of the following exception", so the whole story stays visible:
+
+```python
+try:
+    port = int(config_text)
+except ValueError as e:
+    raise ConfigError("port setting is not a number") from e
+```
+
+If you raise a new exception inside an `except` block without `from`, Python still records the original in the new exception's `__context__` (implicit chaining), shown in the traceback as "During handling of the above exception, another exception occurred". If you deliberately do not want that link displayed, write `raise ... from None`.
+
+Since Python 3.11, exception objects also have an `add_note()` method for attaching explanatory text while an exception propagates; the notes appear at the end of the traceback, which is handy for context such as which file was being processed:
+
+```python
+try:
+    process(filename)
+except ValueError as e:
+    e.add_note(f"failed while processing {filename}")
+    raise
+```
+
+### Exception Groups: ExceptionGroup and except*
+
+Some operations produce several exceptions at once — concurrent tasks failing together, or a configuration check finding multiple problems. Python 3.11 introduced exception groups, `ExceptionGroup`, which bundle multiple exceptions into one; on the catching side, `except*` splits the group apart by type:
+
+```python
+try:
+    raise ExceptionGroup("validation failed", [
+        ValueError("port is not a number"),
+        TypeError("hostname has the wrong type"),
+    ])
+except* ValueError as eg:
+    print("Value problems:", eg.exceptions)
+except* TypeError as eg:
+    print("Type problems:", eg.exceptions)
+```
+
+Note that `eg` after `except*` is still an exception group (containing only the matched part); `eg.exceptions` gives the individual exceptions inside. Any part of the group that no `except*` handles keeps propagating. At this stage it is enough to know the mechanism exists; it becomes important when you write concurrent code.
 
 ## Custom Exceptions
 
@@ -214,6 +281,7 @@ class EmployeeError(Exception):
 class EmployeeNotFound(EmployeeError):
     """Indicates that an employee was not found."""
     def __init__(self, employee_id):
+        super().__init__(f"Employee with ID {employee_id} was not found.")
         self.employee_id = employee_id
 
     def __str__(self):
@@ -222,11 +290,14 @@ class EmployeeNotFound(EmployeeError):
 class InvalidSalary(EmployeeError):
     """Indicates that the salary contains invalid data."""
     def __init__(self, salary_value):
+        super().__init__(f"Invalid salary value: {salary_value}. Salary must be between 500 and 50000.")
         self.salary_value = salary_value
 
     def __str__(self):
         return f"Invalid salary value: {self.salary_value}. Salary must be between 500 and 50000."
 ```
+
+Note that both `__init__` methods call `super().__init__(...)` to pass the message up to the parent class. That keeps the exception's `args`, its default string form, and the message printed in tracebacks complete; if you only store your own attributes without calling the parent `__init__`, `str(e)` and `e.args` come out empty and logs lose information.
 
 Once defined, custom exceptions are raised and caught exactly like built-in exceptions:
 
@@ -257,7 +328,7 @@ However, if a function expects a list but receives an integer, this represents a
 
 Exception handling is highly structured and carries rich diagnostic data, but it incurs a performance overhead when exceptions are raised and caught. For applications where performance is critical and errors occur frequently, returning error codes or sentinel values can be faster.
 
-However, Python's exception mechanism is highly optimized: a `try` block that does not raise an exception runs with virtually zero overhead. Consequently, the Python community strongly encourages the **EAFP** (Easier to Ask for Forgiveness than Permission) style—trying an operation first and catching potential errors, rather than cluttering code with preemptive `if` checks. This style is often cleaner, more readable, and more Pythonic.
+Since Python 3.11, however, a `try` block is "zero-cost": as long as nothing actually raises, entering and leaving it costs virtually nothing. What is expensive is raising itself — building the exception object, unwinding the stack, and jumping to the handler all take time. So the rule of thumb is: if an exception is a rare, genuinely exceptional event, `try` is fine; if "failure" is part of the normal flow happening thousands of times a second (using an exception as a loop-exit signal, say), use a return value or a check beforehand instead. Consequently, the Python community strongly encourages the **EAFP** (Easier to Ask for Forgiveness than Permission) style—trying an operation first and catching potential errors, rather than cluttering code with preemptive `if` checks. This style is often cleaner, more readable, and more Pythonic.
 
 ### Error Messages
 

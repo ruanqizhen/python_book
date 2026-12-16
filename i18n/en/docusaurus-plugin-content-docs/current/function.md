@@ -9,7 +9,7 @@ Before learning programming, you might already have been familiar with the mathe
 A Python function definition consists of several key components:
 
 * `def` keyword: The function definition begins with the `def` keyword.
-* Function name: Follows the `def` keyword. It should be descriptive and follow the same naming rules as variables: only letters, digits, and underscores, and it cannot start with a digit.
+* Function name: Follows the `def` keyword. It should be descriptive and follow the same naming rules as variables: letters, digits, and underscores, and it cannot start with a digit. "Letters" are not limited to English — Python identifiers may contain Unicode letters, so names in other scripts are legal too; the [Dictionaries](dict) chapter of this book, for instance, uses Chinese parameter names in a `dict(...)` call. In real projects English names remain the convention, and non-English identifiers mostly appear in teaching examples.
 * Parameters: Enclosed in parentheses following the function name, these represent the input values passed to the function. A function can also have zero parameters.
 * Colon: The function header (the first line) must end with a colon.
 * Function body: An indented block of statements containing the logic of the function.
@@ -61,6 +61,20 @@ describe_person(age=28, last_name="Doe", first_name="John")  # Output: John Doe 
 ```
 
 Because arguments are explicitly associated with parameter names, their order does not matter. Keyword arguments are particularly useful when functions have default parameter values, as you only need to specify the arguments you want to override. They are more readable, less error-prone, and highly recommended for complex function calls.
+
+The person defining a function can also restrict how arguments may be passed. A bare `/` in the parameter list marks the parameters before it as **positional-only**: they can only be passed by position, never by name. A bare `*` marks the parameters after it as **keyword-only**: callers must write their names.
+
+```python
+def f(a, /, b, *, c):
+    return a, b, c
+
+print(f(1, 2, c=3))       # Output: (1, 2, 3) — a by position only, c must be named
+print(f(1, b=2, c=3))     # Output: (1, 2, 3) — b in the middle accepts either way
+# f(a=1, b=2, c=3)        # TypeError: a is positional-only
+# f(1, 2, 3)              # TypeError: c is keyword-only
+```
+
+Positional-only parameters (the `/` syntax arrived in 3.8) are used when a parameter's name carries no meaning, or when callers should not depend on it — many built-in functions are defined this way. Keyword-only parameters suit switches and options, forcing callers to write the name so a row of `True`/`False` values stays readable. The `/` and `*` you see in standard library documentation mean exactly this.
 
 ### Return Values
 
@@ -214,7 +228,7 @@ display_data(name="Ruan Qizhen", age=35, city="New York")
 # city: New York
 ```
 
-`*args` collects positional arguments, whereas `**kwargs` collects keyword arguments. Consequently, they must be placed at the very end of the parameter list, with `*args` preceding `**kwargs`. This ordering allows a function to bind regular parameters first, and then capture any remaining arguments using these two parameters. For example:
+`*args` collects any extra positional arguments, whereas `**kwargs` collects any extra keyword arguments. The order in a parameter list is fixed: regular parameters first, then `*args`, then any keyword-only parameters (which callers must pass by name, like those after a bare `*` above), and finally `**kwargs`. So `*args` does not have to sit at the very end — keyword-only parameters may follow it. In `def g(a, *args, flag=False, **kwargs)`, for example, `flag` is keyword-only: calling `g(1, 2, 3, flag=True, x=9)` gives `a` as `1`, `args` as `(2, 3)`, `flag` as `True`, and `kwargs` as `{'x': 9}`. Here is an example using both `*args` and `**kwargs`:
 
 ```python
 def example_function(arg1, arg2, *args, **kwargs):
@@ -366,7 +380,7 @@ In Python, a variable's accessibility and lifetime are determined by where it is
 
 ### Local Scope
 
-A variable defined inside a function belongs to that function's **local scope**. It is only accessible within the function and is destroyed once the function finishes executing.
+A variable defined inside a function belongs to that function's **local scope**. It is only accessible within the function and is normally destroyed once the function finishes executing. There is one exception: if a local variable is captured by an inner function (forming a [closure](first_class_func#closures)), it stays alive even after the outer function has returned, until the inner function that captured it is no longer referenced. The enclosing-scope discussion below shows this in action.
 
 ```python
 def my_function():
@@ -460,6 +474,23 @@ outer_function()
 # Current count: 2
 # Outer function count: 2
 ```
+
+It is worth being precise about what `nonlocal` (and `global`, below) is for: **re-binding** a name, so that an assignment inside the inner function changes the outer name instead of creating a new local variable. If you merely mutate a mutable object in place — calling `append()` on a list, say — the name is never re-assigned, and no `nonlocal` is needed:
+
+```python
+def outer_function():
+    items = []
+
+    def inner_function():
+        items.append(1)   # mutates the list in place; items is not re-bound, so no nonlocal needed
+        return items
+
+    return inner_function
+
+print(outer_function()())  # Output: [1] — the outer function has returned, yet the captured items lives on
+```
+
+Whereas `count += 1`, which looks like a modification, is really `count = count + 1`: the name is re-bound to a newly computed integer, so `nonlocal` is required. The test is simply whether the function assigns to that name.
 
 ### Global Scope
 
