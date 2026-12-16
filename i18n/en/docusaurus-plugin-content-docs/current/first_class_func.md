@@ -168,7 +168,7 @@ Currying is useful in advanced functional programming for composing functions an
 
 ## Partial Functions
 
-A partial function is a practical application of currying. It allows you to freeze one or more arguments of a function, returning a new, simplified function that accepts only the remaining arguments.
+A partial function is often taught alongside currying, but the two are not the same. Currying turns a multi-argument function into a chain of single-argument functions, fed one argument at a time; a partial function (more precisely, partial application) freezes one or more arguments and returns a new function that accepts the remaining arguments all at once.
 
 This is helpful when you need to adapt a multi-argument function to an API that expects a function with fewer arguments.
 
@@ -199,7 +199,7 @@ The syntax for a lambda expression is:
 lambda arguments: expression
 ```
 
-A lambda function can take any number of arguments but can only contain a single expression (no multi-line statements or assignments). The expression is automatically returned when the function runs.
+A lambda function can take any number of arguments but can only contain a single expression — no statements (assignments, `return`, loops). The expression itself may span multiple lines if wrapped in parentheses, though by then a `def` is usually clearer. The expression's value is automatically returned when the function runs.
 
 For example, a function that adds two numbers:
 

@@ -126,6 +126,26 @@ for value in combined_generator():
 # 输出打印从 0 到 9 的数字。  
 ```
 
+yield from 不只是把子生成器的值逐个转发出来，它还会把 send()、throw()、close() 这些操作一并委托给子生成器，并且子生成器 return 的值会成为 yield from 表达式的值：
+
+```python
+def sub():
+    received = yield "子生成器就绪"
+    yield f"收到 {received}"
+    return "子生成器的返回值"
+
+def main_gen():
+    result = yield from sub()   # send 的数据会直达 sub
+    yield f"main 拿到：{result}"
+
+g = main_gen()
+print(next(g))            # 子生成器就绪
+print(g.send("你好"))      # 收到 你好
+print(next(g))            # main 拿到：子生成器的返回值
+```
+
+这套完整的委托语义，是 yield from 和手写 for 循环转发最本质的区别。
+
 yield from 在处理嵌套生成器时非常有用。例如，假设我们有一个列表的列表（二维列表），需要编写一个生成器来平铺它，即逐个生成嵌套列表中的元素。不使用 yield from 可以这样写：
 
 ```python
@@ -180,7 +200,7 @@ print(value)
 
 上面的程序中，首先创建生成器，当程序调用 next() 函数时，生成器打印 "开始执行生成器"，然后生成第一个数据。然后生成器闲置，直到程序调用生成器对象的 send() 方法发送字符串 "Hello" 到生成器，该字符串被赋给变量 received，然后生成器继续执行，产生第二个数据。
 
-需要注意的是，生成器每个 yield 语句获取的数据，可以为之后的代码使用，但是生成器的第一个 yield 是无法接收数据的。所以，产生第一个数据，只能调用 next(gen) 或者 gen.send(None) 。之后的 yield 语句，则可以得到 send() 方法中传递的真正的数据。
+需要注意的是，生成器每个 yield 语句获取的数据，可以为之后的代码使用，但是生成器刚创建、尚未启动时，还没有停在任何一个 yield 上，无处接收数据。这时只能调用 next(gen) 或者 gen.send(None) 把它启动起来；如果对未启动的生成器 send 一个非 None 的值，会直接抛出 TypeError。启动之后，之后的 yield 语句就可以得到 send() 方法中传递的真正的数据了。
 
 如果生成器执行结束或者抛出异常，再对其使用 send() 将会抛出 StopIteration 异常，与使用 next() 函数的行为是一致的。
 
@@ -277,6 +297,29 @@ gen1.send("豆豆")
 
 可以看到数据在两个生成器之间来回传递，并且每次追加了一些新信息。读者可能也注意到了，在上面示例中的两个生成器函数可以交替运行：一个函数运行一段时间，暂停，让另一个函数运行一段时间，再切换回来。在 Python 支持[异步函数](asyncio)之前，它就是利用了生成器的这一特性，来支持并发任务的，让多个任务交替运行，最大限度利用系统资源。但它在这方面的用途已经完全被更加直观和易于理解的异步函数取代了。
 
+
+### 关闭生成器与 contextmanager
+
+生成器用完之前想提前停掉，可以调用它的 close() 方法：它会在生成器暂停的 yield 处抛出 GeneratorExit 异常，生成器可以在 finally 里做清理（关文件、释放连接），但不能再 yield 新的值，否则会抛 RuntimeError。生成器被垃圾回收时也会自动 close，所以把资源清理写在生成器的 try/finally 里是可靠的。还有一个 throw() 方法，可以在 yield 处抛出任意指定的异常，让生成器内部去处理，用得相对较少，知道它存在即可。
+
+生成器最常见的实际用途，其实不是生产数据，而是 contextlib.contextmanager：它把一个“yield 之前是进入、yield 之后是退出”的生成器函数，变成 with 语句能用的上下文管理器：
+
+```python
+from contextlib import contextmanager
+
+@contextmanager
+def open_log(path):
+    f = open(path, "a", encoding="utf-8")
+    try:
+        yield f          # yield 的值就是 as 后面的变量
+    finally:
+        f.close()        # 离开 with 代码块时执行，相当于 close()
+
+with open_log("app.log") as log:
+    log.write("启动\n")
+```
+
+上面 close()、GeneratorExit 的机制，正是 contextmanager 能保证清理代码被执行的原理。自己写上下文管理器时，优先用这个写法，比手写 __enter__/__exit__ 类简洁得多。
 
 ## 生成器表达式
 

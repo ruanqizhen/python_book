@@ -134,6 +134,8 @@ Since `filter()` only accepts a single iterable, its implementation is much simp
 
 ```python
 def my_filter(func, iterable):
+    if func is None:
+        func = bool
     return (item for item in iterable if func(item))
 
 # Test
@@ -170,6 +172,8 @@ gen = prime_generator()
 for _ in range(10):  # 获取前 10 个素数
     print(next(gen))
 ```
+
+Note the cost of this sieve: every prime found wraps another `filter` layer around the chain. The first 10 primes are effortless, but by the 1000th prime every candidate must pass through 1000 layers of filtering, and performance collapses. It is a beautiful illustration of composing `filter`, not a practical prime generator; the version without `filter` below is the usable one.
 
 In the program above, the `count()` function from the `itertools` library generates an infinite sequence of integers. When we introduced generators, we implemented a similar generator:
 
@@ -304,16 +308,18 @@ Evaluation order: `(1 - (2 - 3))`
 
 ### Implementation and Python's Limitations
 
-In Python, the standard library function `functools.reduce()` implements a left fold. Python does not provide a built-in right fold function, largely because Python does not optimize for deep recursion.
+In Python, the standard library function `functools.reduce()` implements a left fold. Python has no built-in right fold — more a matter of language design than of capability: a left fold is easy to implement efficiently with a loop and is by far the common case, and a right fold can be written recursively or by reversing the sequence and using `reduce` (see below).
 
 #### Left Fold Implementation
 
 A left fold is easily implemented using a loop, which is efficient and avoids recursion depth limits:
 
 ```python
-def fold_left(func, sequence, initial=None):
+_MISSING = object()   # unique sentinel meaning "no initial value was provided"
+
+def fold_left(func, sequence, initial=_MISSING):
     it = iter(sequence)
-    if initial is None:
+    if initial is _MISSING:
         value = next(it)
     else:
         value = initial
@@ -326,28 +332,29 @@ def fold_left(func, sequence, initial=None):
 # Test
 print(fold_left(lambda x, y: x - y, [1, 2, 3])) 
 # Output: -4  -> ((1-2)-3)
-
 ```
+
+A small trick is used here: detecting "the caller did not provide an initial value" cannot be done with `initial=None`, because `None` might be exactly the initial value the caller wants. The correct approach is a unique sentinel object, `_MISSING = object()`, compared with `is` — it cannot equal any real data. `fold_right` and `my_reduce` below use the same sentinel. (Since Python 3.15 the standard library provides a formal `sentinel()` for creating such markers; the principle is identical.)
 
 #### Right Fold Implementation
 
 A right fold is naturally recursive. It must resolve the tail of the list first before combining the result with the head element:
 
 ```python
-def fold_right(func, sequence, initial=None):
+def fold_right(func, sequence, initial=_MISSING):
     if not sequence:
-        if initial is None:
+        if initial is _MISSING:
             raise ValueError("Empty sequence with no initial value")
         return initial
         
-    if len(sequence) == 1 and initial is None:
+    if len(sequence) == 1 and initial is _MISSING:
         return sequence[0]
         
     # If no initial value is set, take the first element and process the rest
     head = sequence[0]
     tail = sequence[1:]
     
-    if initial is None:
+    if initial is _MISSING:
         # Recursive call: calculate the reduction result of the tail first
         return func(head, fold_right(func, tail))
     else:
@@ -426,15 +433,15 @@ print(combined_dict)  # Output: {'a': 1, 'b': 2, 'c': 3, 'd': 4}
 Because `reduce()` returns a single value rather than an iterator, we do not need generator syntax to implement it. Since we already showed a loop-based left fold, here is a recursive implementation of `reduce()`:
 
 ```python
-def my_reduce(func, sequence, initial=None):
+def my_reduce(func, sequence, initial=_MISSING):
     # If the initial value is set, consider it first
     if not sequence:
-        if initial is None:
+        if initial is _MISSING:
             raise TypeError("my_reduce() of empty sequence with no initial value")
         return initial
     
     # If there is no initial, use the first element as the starting value
-    if initial is None:
+    if initial is _MISSING:
         return my_reduce(func, sequence[1:], sequence[0])
     
     # Left fold: compute func(acc, x) first, then recurse
@@ -522,6 +529,36 @@ print(sorted(employees, key=lambda e: e['salary'], reverse=True))
 # Sort by salary descending, then by age ascending
 print(sorted(employees, key=lambda x: (-x['salary'], x['age'])))
 ```
+
+## The operator Module and cmp_to_key
+
+Higher-order code constantly needs little helper functions: extract a field, add two numbers, read an attribute. The standard library `operator` module provides them ready-made, so you do not need a lambda each time. Sorting by a tuple element with `operator.itemgetter` is shorter and faster than a lambda; `attrgetter` does the same for object attributes, and `operator.mul` plugs straight into `reduce`:
+
+```python
+from operator import itemgetter, attrgetter, mul
+from functools import reduce
+
+students = [("Alice", 90), ("Bob", 85), ("Carol", 92)]
+print(sorted(students, key=itemgetter(1)))   # sort by score
+print(reduce(mul, [1, 2, 3, 4]))             # Output: 24
+```
+
+Another useful tool is `functools.cmp_to_key`. The `key` parameter of `sorted` requires computing a comparable key per element, but some orderings cannot be reduced to a key and can only be expressed as a comparison function ("which of these two comes first?", returning negative, zero, or positive). `cmp_to_key` wraps such an old-style comparison function into something `key` accepts:
+
+```python
+from functools import cmp_to_key
+
+def compare(a, b):
+    # by length first, then alphabetically
+    if len(a) != len(b):
+        return len(a) - len(b)
+    return (a > b) - (a < b)
+
+words = ["banana", "fig", "apple", "kiwi"]
+print(sorted(words, key=cmp_to_key(compare)))
+```
+
+Prefer `key` whenever the ordering can be expressed that way (faster and clearer); keep `cmp_to_key` for genuinely pairwise comparisons.
 
 ## Exercises
 

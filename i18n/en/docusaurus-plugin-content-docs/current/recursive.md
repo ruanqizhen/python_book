@@ -30,6 +30,9 @@ Here is the recursive implementation in Python:
 
 ```python
 def factorial(n):
+    # Input validation: factorial is only defined for non-negative integers
+    if n < 0:
+        raise ValueError("factorial is not defined for negative numbers")
     # Base case
     if n == 0:
         return 1
@@ -70,6 +73,8 @@ Because the mathematical definition is written as an induction, it translates na
 
 ```python
 def fibonacci(n):
+    if n < 0:
+        raise ValueError("input must not be negative")
     if n <= 1:
         return n
     else:
@@ -148,7 +153,7 @@ This single-branch approach is highly efficient ($O(n)$ time complexity and mini
 
 ### Closed-Form Formula
 
-While Fibonacci serves as a great teaching tool for recursion, in production you should use the most efficient method available. The Fibonacci sequence has a closed-form algebraic formula (Binet's formula):
+There is also a famous closed-form formula for Fibonacci numbers (Binet's formula):
 
 $$
 F(n) = \frac{{\varphi^n - (1 - \varphi)^n}}{{\sqrt{5}}}
@@ -156,7 +161,7 @@ $$
 
 where $\varphi$ is the golden ratio $\frac{1 + \sqrt{5}}{2}$.
 
-In Python, this can be calculated in $O(1)$ constant time:
+In Python:
 
 ```python
 import math
@@ -170,6 +175,8 @@ n = 10
 for i in range(n):
     print(fibonacci(i), end=" ")
 ```
+
+Elegant as it looks, Binet's formula is computed with floating-point numbers: once n grows past roughly 70, float precision runs out and the result quietly becomes wrong, and it can never produce exact big integers. Treat it as mathematics, not as a production algorithm. The genuinely efficient exact method is fast doubling: using doubling identities, each step halves the problem, so an exact result takes O(log n) big-integer multiplications. For everyday use, memoized recursion or a simple loop is plenty; reach for fast doubling when you need, say, the 100,000th Fibonacci number.
 
 ### 1/89
 
@@ -278,7 +285,9 @@ Any algorithm written with recursion can be converted to a loop, and vice versa.
 When choosing between them in Python, consider these trade-offs:
 
 * **Performance**: Loops are almost always more efficient than recursion in Python. Every recursive call creates a new stack frame in memory to track local variables, which incurs substantial overhead. 
-* **Stack Limits**: Python limits recursion depth (default is 1000) to prevent stack overflows. Even if you optimize your code using tail recursion, Python does not optimize tail calls, meaning deep recursions will still crash. Loops, by contrast, can run indefinitely.
+* **Stack Limits**: CPython's default recursion limit is 1000 frames (check it with `sys.getrecursionlimit()`); the factorial above cannot compute 1000! and beyond without hitting it and raising `RecursionError`. You can raise the limit with `sys.setrecursionlimit()`, but be careful: every frame consumes real stack space, and setting it too high can crash the interpreter with a C stack overflow (a segfault, no exception to catch). Since Python 3.12, pure-Python calls consume far less C stack than before, so the risk is smaller — but it has not disappeared.
+
+A common misconception deserves clearing up here: tail-call optimization. Some languages (especially pure functional ones) rewrite tail recursion into a loop so it uses no stack. CPython deliberately does not do this — not because it cannot, but to preserve complete tracebacks that faithfully show the call chain. So in Python, rewriting recursion in tail form saves no stack and does not bypass the recursion limit; algorithms that may go deep should be written as loops, or manage an explicit stack.
 * **Clarity**: Recursion is highly intuitive for processing hierarchical or branch-based structures, such as directories, trees, graphs, combinatorics, and divide-and-conquer algorithms. In these cases, writing a loop requires manually managing a stack list, resulting in far more complex and error-prone code.
 
 **Guideline**: Use loops for linear calculations and large datasets. Use recursion for nested, hierarchical, or naturally branching data structures.

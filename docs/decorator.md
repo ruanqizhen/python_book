@@ -13,7 +13,7 @@ import tempfile
 import time
 
 def my_slow_function():
-    start_time = time.time()    # 记录开始时间
+    start_time = time.perf_counter()    # 记录开始时间
     
     # 这下面一段是原本函数中的代码，在一个临时文件中写入一些数据
     # 创建一个临时文件
@@ -27,18 +27,18 @@ def my_slow_function():
         temp_file_path = temp_file.name  
     # 原函数中的代码到此结束
     
-    end_time = time.time()       # 记录结束时间
+    end_time = time.perf_counter()       # 记录结束时间
     print(end_time - start_time) # 打印函数运行的总时间
     
     # 下面是原函数的返回语句
     return temp_file_path
 ```
 
-上面程序中，my_slow_function() 函数创建了一个临时文件，然后在里面写了一些数据。在函数开始和结束的地方，我们使用了 time.time() 函数来得到当时的系统时间。两个时间之差，就是这个函数的运行时间。
+上面程序中，my_slow_function() 函数创建了一个临时文件，然后在里面写了一些数据。在函数开始和结束的地方，我们使用了 time.perf_counter() 函数来记录时刻。perf_counter 是单调时钟、精度高，专门用来测耗时；不要用 time.time() 计时——那是墙上时钟，会被系统校时（NTP）拨动，测出的间隔可能突然变大甚至为负。两个时刻之差，就是这个函数的运行时间。
 
 ### 通用的计时函数
 
-程序调试结束后，还需要将插入的计时语句移除或恢复原状。这样的改动，对于单个函数还好，如果需要测量很多不同函数而耗时，那就比较麻烦了。我们可以做一些改进：编写一个通用的计时函数，它接收一个函数作为参数，在运行函数开始和结束时分别记录系统时间，然后打印出函数的运行时间。这样，无论需要测量哪个函数的运行时间，都可以直接调用这个计时函数去测量，不必再分别去修改每一个函数了：
+程序调试结束后，还需要将插入的计时语句移除或恢复原状。这样的改动，对于单个函数还好，如果需要测量很多不同函数而耗时，那就比较麻烦了。我们可以做一些改进：编写一个通用的计时函数，它接收一个函数作为参数，在运行函数开始和结束时分别记录时刻，然后打印出函数的运行时间。这样，无论需要测量哪个函数的运行时间，都可以直接调用这个计时函数去测量，不必再分别去修改每一个函数了：
 
 ```python
 import tempfile
@@ -46,9 +46,9 @@ import time
 
 # 这是通用的计时函数
 def timer(func):
-    start_time = time.time()      # 记录开始时间
+    start_time = time.perf_counter()      # 记录开始时间
     result = func()               # 运行目标函数
-    end_time = time.time()        # 记录结束时间
+    end_time = time.perf_counter()        # 记录结束时间
     print(end_time - start_time)  # 打印函数运行的总时间
     return result
     
@@ -83,9 +83,9 @@ import tempfile
 def timer(func):
     """装饰器：测量并打印函数执行时间"""
     def wrapper(*args, **kwargs):
-        start_time = time.time()        # 记录开始时间
+        start_time = time.perf_counter()        # 记录开始时间
         result = func(*args, **kwargs)  # 运行目标函数
-        end_time = time.time()          # 记录结束时间
+        end_time = time.perf_counter()          # 记录结束时间
         print(f"{func.__name__} ran in: {end_time - start_time:.6f} seconds")
         return result
     return wrapper
@@ -159,9 +159,9 @@ def timer(func):
     """装饰器：测量并打印函数执行时间"""
     @wraps(func)
     def wrapper(*args, **kwargs):
-        start_time = time.time()        # 记录开始时间
+        start_time = time.perf_counter()        # 记录开始时间
         result = func(*args, **kwargs)  # 运行目标函数
-        end_time = time.time()          # 记录结束时间
+        end_time = time.perf_counter()          # 记录结束时间
         print(f"{func.__name__} ran in: {end_time - start_time:.6f} seconds")
         return result
     return wrapper
@@ -265,38 +265,45 @@ INFO:root:【调试】 调用函数 add；位置参数：(5,)；关键字参数�
 
 ### 缓存函数的结果
 
-先看下面的代码：
+缓存（memoization）是装饰器最经典的用途之一：把函数的返回值按参数记下来，相同参数再次调用时直接返回，不再重算。实际写代码时，不需要自己实现——标准库 functools 提供了现成的两个：
+
+- `@functools.cache`：无上限缓存，适合参数组合有限的场景（比如递归斐波纳契）；
+- `@functools.lru_cache(maxsize=128)`：有上限，满了之后淘汰最久没用的结果，适合参数组合很多、怕内存涨爆的场景。maxsize 也可以设为 None 表示无上限。
+
+```python
+from functools import cache
+
+@cache
+def fibonacci(n):
+    if n <= 1:
+        return n
+    return fibonacci(n - 1) + fibonacci(n - 2)
+
+print(fibonacci(100))   # 有了缓存，瞬间算完
+print(fibonacci.cache_info())   # 可以查看命中率等统计
+```
+
+我们在介绍递归函数时介绍过[带缓存的递归](recursive#带缓存的递归)，有了 @cache，只需要在原函数上加一行装饰器，不必改动函数体。
+
+为了理解原理，也可以手写一个简易版。注意 wrapper 必须同时接收 *args 和 **kwargs，否则被装饰函数用关键字参数调用时就会报错；缓存的键也要把两者都算进去（kwargs 要先转成可哈希的形式）：
 
 ```python
 from functools import wraps
 
 def memoize(func):
-    cache = {}
+    cache_dict = {}
     @wraps(func)
-    def wrapper(*args):
-        if args not in cache:
-            cache[args] = func(*args)
-        return cache[args]
+    def wrapper(*args, **kwargs):
+        key = (args, tuple(sorted(kwargs.items())))
+        if key not in cache_dict:
+            cache_dict[key] = func(*args, **kwargs)
+        return cache_dict[key]
     return wrapper
 ```
 
-上面的装饰器中， wrapper 函数首先检查 args 是否已经在 cache 中。如果在，直接返回缓存的结果。如果不在，调用原始函数，并将结果存储在 cache 中，然后返回该结果。当使用这个装饰器装饰一个函数时，该函数的结果会被缓存起来，使得相同的输入参数在下次调用时能够直接返回已缓存的结果，而无需再次执行函数。这种技术特别适用于优化那些调用开销大且经常以相同参数重复调用的函数。
+手写版和标准库的差距也正是要注意的地方：它没有容量上限（参数组合多时会吃光内存）、不是线程安全的、没有 cache_info 这类统计。所以手写版只用来理解原理，真正写代码请用 functools.cache 或 lru_cache。
 
-我们在介绍递归函数时介绍了一种[带缓存的递归](recursive#带缓存的递归)算法。有了这个装饰器，就不必再额外修改函数代码以添加缓存了，只需要在之前没有缓存的函数上加上装饰器：
-
-```python
-@memoize
-def fibonacci(n):
-    if n <= 1:
-        return n
-    else:
-        return fibonacci(n - 1) + fibonacci(n - 2)
-
-# 测试
-print(fibonacci(30))  # 有了缓存可以轻松计算很大的斐波那契数
-```
-
-注意：上述简单的缓存实现要求函数的参数必须是可哈希的（Hashable），即参数不能包含列表或字典等可变对象。如果需要处理复杂参数，建议使用 Python 标准库提供的 functools.lru_cache。
+还要注意：缓存要求参数可哈希（Hashable），即参数不能包含列表或字典等可变对象；而且被缓存的函数应该是纯函数——同样的输入永远同样的输出、没有副作用。给一个会读文件、查数据库、依赖当前时间的函数加缓存，拿到的将是过期结果。
 
 ### 参数验证
 
@@ -447,4 +454,62 @@ try:
     print(result)
 except ValueError as e:
     print(f"多次尝试后，依然失败： {e}")
+```
+
+注意上面这个重试装饰器只是教学演示，真实代码里有几个坑要避开：它捕获所有 Exception，连参数写错、权限不足这类“重试多少次都不会好”的错误也一起重试，白白浪费时间——应该只重试预期的临时性错误（网络超时、连接重置等），并把要重试的异常类型做成参数；它每次等待固定时长，没有退避和随机抖动（jitter），大量客户端同时重试会把服务器再次冲垮，生产代码通常用指数退避；它也没有日志，重试了几次、为什么失败，事后无从查起。真要在项目里用重试，可以考虑 tenacity 这类成熟的库。
+
+### 装饰异步函数
+
+装饰器默认装饰的是同步函数。如果被装饰的是 async 函数，wrapper 也必须写成 async def，并在里面 await 原函数；用同步 wrapper 去包异步函数，计时、日志这些逻辑会在协程真正执行之前就跑完，测到的时间是错的：
+
+```python
+import time
+from functools import wraps
+
+def async_timer(func):
+    @wraps(func)
+    async def wrapper(*args, **kwargs):
+        start = time.perf_counter()
+        result = await func(*args, **kwargs)
+        print(f"{func.__name__} ran in {time.perf_counter() - start:.6f} seconds")
+        return result
+    return wrapper
+```
+
+### 其它常用装饰器
+
+functools 里还有几个值得知道的装饰器。singledispatch 可以按第一个参数的类型分发到不同的实现，相当于轻量版的函数重载：
+
+```python
+from functools import singledispatch
+
+@singledispatch
+def describe(obj):
+    return f"一个 {type(obj).__name__}"
+
+@describe.register
+def _(obj: list):
+    return f"一个有 {len(obj)} 个元素的列表"
+
+print(describe([1, 2, 3]))   # 一个有 3 个元素的列表
+print(describe(42))          # 一个 int
+```
+
+cached_property 用在类里：把一个计算开销大的属性算一次、缓存起来，之后访问直接用缓存值。它和 property 的区别是只算一次，适合“对象创建后就不再变化”的派生数据：
+
+```python
+from functools import cached_property
+
+class Report:
+    def __init__(self, data):
+        self.data = data
+
+    @cached_property
+    def summary(self):
+        print("计算中……")   # 只会打印一次
+        return sum(self.data)
+
+r = Report([1, 2, 3])
+print(r.summary)
+print(r.summary)   # 直接用缓存，不再计算
 ```
