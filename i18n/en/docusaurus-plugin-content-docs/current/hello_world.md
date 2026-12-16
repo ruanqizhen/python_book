@@ -34,6 +34,8 @@ Hello, World!
 
 Congratulations! You have just written and run your first Python program.
 
+This interactive environment with the `>>>` prompt is called the REPL (Read-Eval-Print Loop): type an expression and it immediately evaluates it and prints the result, which makes it perfect for quick experiments. Python 3.13 replaced it with a much better REPL: code is syntax-highlighted as you type; multiline constructs such as `if`, `for`, and function definitions can be edited as a whole, moving the cursor up and down to fix lines instead of starting over; and error messages are colored and point precisely at the offending spot. Two handy commands inside the REPL: `help()` looks up built-in help, and `exit()` (or Ctrl+D; on Windows, Ctrl+Z then Enter) leaves the interpreter.
+
 ### Using an Integrated Development Environment (IDE)
 
 If you are using one of the IDEs introduced in the previous section, you will first need to create a file to save your code. Copy the following statement into the new file:
@@ -108,7 +110,7 @@ We will cover data in detail in the [Data and Variables](variable) section.
 
 ### Variable
 
-A variable is a named storage location in memory used to hold data. You can assign data to a variable and use the variable's name to refer to that data. Unlike languages like Java or C++, Python variables do not require type declarations—you assign a value directly using the `=` operator:
+A variable is best thought of as a name or label attached to a data object: assignment binds a name to an object, and afterwards you use the name to refer to that data. (A "namespace" is a different concept — the table mapping names to objects — which we will meet when discussing scope.) Unlike languages like Java or C++, Python variables do not require type declarations—you assign a value directly using the `=` operator:
 
 ```python
 age = 25             # Integer type
@@ -135,6 +137,8 @@ print(keyword.kwlist)
 
 We will introduce these keywords in detail in subsequent chapters.
 
+There are also a few "soft keywords": `match`, `case`, `type`, and `_`. They have special meaning only in specific syntactic positions (such as inside a `match` statement); elsewhere they can still be used as ordinary variable names — `match = 5` is legal. For readability, though, it is usually best not to use them as names unless the context is crystal clear.
+
 ### Identifier
 
 An identifier is a name you define to label variables, [functions](function), [classes](class), or other user-defined objects. It acts as a unique reference to that object in your program.
@@ -151,7 +155,7 @@ The following are invalid identifiers: `1variable`, `var-name`, `me@qq.com`, `de
 
 Python support for [Unicode](string#converting-between-strings-and-bytes) means you can write identifiers (such as Chinese or Greek characters). For instance, see this [example program](miscellaneous#coding-with-chinese-identifiers) written in Chinese.
 
-Python identifiers are case-sensitive (e.g., `var` and `Var` are distinct). However, for certain Unicode equivalents (like fullwidth and halfwidth characters, or ligatures), Python treats them as the same identifier. While Unicode support allows writing code in other languages, it can introduce subtle bugs due to visually identical but differently encoded characters. To keep your code readable and easy to debug, you should stick to standard English letters, numbers, and underscores. The following code demonstrates some valid (but highly discouraged) Unicode identifiers:
+Python identifiers are case-sensitive (e.g., `var` and `Var` are distinct). However, for certain Unicode equivalents (like fullwidth and halfwidth characters, or ligatures), Python treats them as the same identifier. The mechanism is that Python applies NFKC normalization to identifiers while parsing, folding fullwidth letters, ligatures, and other compatibility characters into their standard forms — so several names that look different below are actually one and the same. While Unicode support allows writing code in other languages, it can introduce subtle bugs due to visually identical but differently encoded characters. To keep your code readable and easy to debug, you should stick to standard English letters, numbers, and underscores. The following code demonstrates some valid (but highly discouraged) Unicode identifiers:
 
 ```python
 变量 = 42
@@ -166,7 +170,8 @@ xⁿ = 1
 print(xn)              # xⁿ and xn are the same identifier
 
 var = 1
-print(Var)             # Error, because var and Var are two different identifiers
+# print(Var)           # This line would error, because var and Var are two different identifiers.
+# It is commented out on purpose; otherwise the whole block would stop here.
 ```
 
 ### Expression
@@ -193,7 +198,7 @@ A statement is a complete instruction that performs an action. Unlike an express
 - `x = 3 + 2`  Assignment statement
 - `if x > 0`   Conditional control statement
 
-In Python, statements are complete units of execution and cannot be nested inside other expressions.
+More precisely, a statement cannot appear where a value is expected: it cannot be part of an expression (you cannot write `x = if True: 1`) and cannot be passed as a function argument. Expressions, conversely, can stand alone as a statement (a line containing just `1 + 2`) and can be nested inside statements. One exception is worth noting: the walrus operator `:=` performs assignment as an expression, so it *can* appear where a value is expected; the chapter on operations will come back to it.
 
 While you can write multiple statements on a single line by separating them with semicolons (`;`), this is heavily discouraged in Python. Write one statement per line to keep code readable and maintainable.
 
@@ -201,16 +206,16 @@ While you can write multiple statements on a single line by separating them with
 
 Comments are notes added to code for explanation and documentation; they are completely ignored by the Python interpreter. Their purpose is to help developers read and understand the code.
 
-Python supports two types of comments:
-- Single-line comments: start with a `#`. Everything after the `#` on that line is ignored.
-- Multi-line comments: Python does not have a dedicated multiline comment syntax. However, you can use unassigned multiline strings (enclosed in triple quotes `'''` or `"""`) as comments. Since they are not assigned to variables, Python ignores them during execution.
+Python has only one kind of true comment: the single-line comment starting with `#`. Everything after the `#` on that line is ignored completely by the interpreter.
+
+Beginners often call a block of text wrapped in triple quotes (`'''` or `"""`) a "multi-line comment", but that is not accurate: triple quotes delimit an ordinary string literal that merely happens to span lines. Left unassigned, it is evaluated as an expression statement and discarded, which makes it *look* like a comment — yet it is still a real string that the interpreter parses (get the quotes wrong and it is a syntax error). When such a string appears at the top of a module, function, or class, it has a proper name — a docstring — and is stored for tools like `help()` to read; we will cover docstrings later. To comment out several lines of code, put a `#` on each line (editors have a shortcut for this).
 
 The example program about variables shown earlier contains comments:
 
 ```python
-age = 25             # Integer type
+age = 25             # Integer type — this is a comment
 """
-This is also a comment
+This is not a comment; it is an unused string literal.
 """
 ```
 
@@ -222,7 +227,7 @@ In most languages, code blocks are enclosed in symbols like curly braces (`{}`) 
 
 In other languages, indentation is purely cosmetic, designed to help developers read the code. In Python, however, indentation is a core part of the syntax. Indenting a line differently changes the structure and logic of the program.
 
-This design encourages clean, uniform, and readable code. Within a single code block, every line must share the exact same amount of indentation. The official Python style guide (PEP 8) recommends using exactly 4 spaces per indentation level.
+This design encourages clean, uniform, and readable code. Within a single code block, every line at the same level must share the exact same amount of indentation. The official Python style guide (PEP 8) recommends using exactly 4 spaces per indentation level. One more warning: do not mix tabs and spaces. Code that looks aligned can be judged as inconsistently indented when tabs and spaces are mixed, raising a `TabError`. Modern editors convert the Tab key to spaces by default; keep that setting.
 
 So far, our examples have used simple, sequential logic with a single block, making indentation a non-issue. As we build more complex structures, proper block structure will become vital.
 

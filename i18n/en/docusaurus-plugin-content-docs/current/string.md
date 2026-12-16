@@ -20,13 +20,13 @@ multi-line
 string."""
 ```
 
-Unassigned triple-quoted strings are often used as multiline comments, saving you from adding a `#` symbol to each line.
+A triple-quoted block is still an ordinary string, just one that can span lines. It is often mistaken for a "multi-line comment", but it is not a comment (see the explanation in [First Python Program](hello_world#comment)); only when it appears at the top of a module, function, or class does it serve as a docstring and get stored.
 
 Tip: If your string contains double quotes, enclose it in single quotes. If it contains single quotes (like contractions), enclose it in double quotes. This avoids escaping:
 
 ```python
 """
-This is a comment, the program logic will not use the text here.
+This is an unused string literal; the program logic will not use the text here.
 The following statement can print text with double quotes:
 """
 print('Alex said: "It wasn\'t me!"')
@@ -67,7 +67,9 @@ chinese = "I am learning Python"
 print(chinese[1])        # Output: " "
 ```
 
-Unlike some older languages, Python 3 strings are Unicode by default. This means non-ASCII characters (like Chinese, Japanese, or emoji symbols) occupy a single index unit. You do not have to worry about multi-byte indexing bugs or splitting characters in half.
+Unlike some older languages, Python 3 strings are Unicode by default. This means non-ASCII characters (like Chinese or Japanese characters) occupy a single index unit. You do not have to worry about multi-byte indexing bugs or splitting a character in half.
+
+One distinction is worth learning early, though: code points versus graphemes. Python indexing and `len()` count Unicode code points, while what you see on screen as one symbol (a grapheme) may be built from several code points. The flag emoji `"🇨🇳"`, for instance, looks like a single picture but consists of two regional-indicator code points, so `len("🇨🇳")` is 2, and taking `s[0]` gives you half a flag. When handling emoji or combining accents, remember that slicing by code point can split a grapheme apart.
 
 Because strings are immutable, attempting to modify a character in place will result in a `TypeError`:
 
@@ -90,11 +92,11 @@ print(greeting[7:])         # Output: "World!"
 print(greeting[:])          # Output: "Hello, World!"
 ```
 
-Slicing also accepts an optional third parameter: the `step` size, which controls the stride of the slice.
+Slicing also accepts an optional third parameter: the `step`. After taking one character, the index advances by the step, so a step of 2 takes every other character (indices 0, 2, 4, ...), not "one character, skip two".
 
 ```python
 greeting = "Hello, World!"
-print(greeting[0:5:2])      # Output: "Hlo" (within index range 0-5, take every 2nd character)
+print(greeting[0:5:2])      # Output: "Hlo" (characters at indices 0, 2, 4)
 print(greeting[::-1])       # Output: "!dlroW ,olleH" (step of -1 means reverse order, this is the most common method to reverse a string)
 ```
 
@@ -129,6 +131,13 @@ While methods for integers may not be used as frequently, some string methods ar
 * `str.replace(old, new)`: Replaces all occurrences of an old substring with a new substring.
 * `str.split(delimiter)`: Splits the string based on a specified delimiter.
 * `str.join(iterable)`: Joins strings in an iterable using the string as a separator.
+* `str.strip()`: Removes leading and trailing whitespace (or a given set of characters) — almost always needed when handling user input.
+* `str.count(sub)`: Counts how many times a substring occurs.
+* `str.removeprefix(prefix)` / `str.removesuffix(suffix)`: Removes the given prefix/suffix if present (otherwise returns the string unchanged); safer than slicing or `replace`.
+* `str.partition(sep)`: Splits at the first separator into three parts (before, separator, after); handy for parsing key-value pairs.
+* `str.casefold()`: Aggressive lowercasing designed for caseless comparison (the German ß becomes ss); better than `lower()` for case-insensitive matching.
+
+The membership operator `in` is also common with strings: `"Py" in "Python"` is True, meaning the substring is present. And `startswith` / `endswith` can take a tuple of candidates, meaning "any of these will do", as in `filename.startswith(("img_", "photo_"))`.
 
 In practice, the key syntactic difference is that a function wraps the data (e.g., `func(data)`), while a method is appended to the data (e.g., `data.method()`).
 
@@ -181,6 +190,15 @@ joined_string = delimiter.join(words)
 print(joined_string)         # Output: "Hello, Python"
 ```
 
+One `split` trap deserves a warning: `split()` with no argument and `split(" ")` with a space argument behave completely differently. With no argument, it splits on runs of any whitespace (spaces, tabs, newlines) and discards empty pieces; with an explicit space, it splits on each single space, so consecutive spaces produce empty strings:
+
+```python
+print("  a  b ".split())      # Output: ['a', 'b']
+print("  a  b ".split(" "))   # Output: ['', '', 'a', '', 'b', '']
+```
+
+When parsing whitespace-separated text, you almost always want the no-argument `split()`.
+
 ## Escape Characters
 
 Characters that are difficult to type or display (like newlines or tabs) are written using escape sequences. An escape sequence starts with a backslash (`\`) followed by a character that gives it a special meaning.
@@ -208,7 +226,9 @@ To treat backslashes as literal characters instead of escape characters, prefix 
 print(r"Hello\nWorld")  # Output: Hello\nWorld
 ```
 
-Raw strings are highly useful for Windows file paths (e.g., `r"C:\Users\name"`) and regular expressions.
+Raw strings are highly useful for Windows file paths (e.g., `r"C:\Users\name"`) and regular expressions. One limitation: a raw string cannot end with a backslash — `r"C:\path\"` is a syntax error, because the final backslash would escape the closing quote. To represent a path ending in a backslash, use a regular string or append a separate `"\\"`.
+
+Conversely, writing an escape sequence Python does not recognize in a regular string, such as `"\d"` or `"\s"` (easy to type by accident when writing regular expressions), has raised `SyntaxWarning: invalid escape sequence` since Python 3.12. For now it is only a warning and the backslash is kept as-is, but a future version may make it an error. When you see this warning, the fix is to make the string raw (`r"\d"`) or double the backslash (`"\\d"`).
 
 ## String Formatting
 
@@ -230,6 +250,15 @@ name = "Mr. Green"
 age = 60
 print(f"I am {name}, and in five years I will be {age + 5} years old.")
 # Output: I am Mr. Green, and in five years I will be 65 years old.
+```
+
+f-strings have a few more handy tricks. While debugging, append `=` after an expression to print both the expression text and its value; `!r` displays the value via `repr()` (strings get quotes, so whitespace and other details become visible); and inside the braces you may reuse the same quote character as the outer string instead of dodging it:
+
+```python
+name = "Mr. Green"
+print(f"{name=}")              # Output: name='Mr. Green'
+print(f"{name!r}")             # Output: 'Mr. Green'
+print(f"{"nested same quotes work"}")  # Output: nested same quotes work
 ```
 
 To convert any data type into a standard string representation, use the built-in `str()` function:
@@ -281,6 +310,19 @@ Other common formatting specifiers include padding, alignment, and percentages:
   ```
   Here `10.2` means a total width of 10 characters, `.2` means two digits after the decimal point.
 
+### t-strings: Template Strings with Deferred Evaluation (Python 3.14+)
+
+Python 3.14 introduced t-strings, written exactly like f-strings but with a `t` prefix:
+
+```python
+name = "Mr. Green"
+template = t"I am {name}"   # note: this is not a string
+```
+
+The key difference: an f-string splices the braced values into the text immediately, producing a plain `str`. A t-string does **not** splice anything yet — it returns a `string.templatelib.Template` object that keeps the static text pieces and the interpolated expressions separate, leaving the assembly to whatever code consumes it. The consumer decides how: an HTML builder can escape each interpolation before joining, a SQL builder can turn interpolations into parameter placeholders, and injection problems are avoided by construction. That safe interpolation is the main motivation behind t-strings.
+
+For everyday string building, f-strings remain the right tool. Reach for t-strings when you are writing a library that accepts and processes templates, or when splicing untrusted input. As a beginner, it is enough to know they exist and that `t"..."` is not a typo.
+
 ## Byte Sequences
 
 ### Representation
@@ -313,9 +355,9 @@ To bridge the gap between human text (`str`) and binary data (`bytes`), you must
 
 Python uses **UTF-8** as its default encoding. (As of 3.15, this default also covers file I/O and no longer follows the OS locale — see [File I/O](file_io).) To understand why encoding is necessary, let's look at its history:
 
-Early computers primarily processed English. The first standard was **ASCII** (American Standard Code for Information Interchange), which mapped 128 characters (letters, numbers, and basic punctuation) to numbers `0` through `127`. As computers spread globally, other nations created custom extensions to support their own alphabets. In China, standards like **GBK** and **GB2312** were developed. However, because different countries mapped different characters to the same byte values, opening a file with the wrong encoding led to garbled text (known as *mojibake*).
+Early computers primarily processed English. The first standard was **ASCII** (American Standard Code for Information Interchange), which mapped 128 characters (letters, numbers, and basic punctuation) to numbers `0` through `127`. As computers spread globally, other nations created custom extensions to support their own alphabets. In China, standards such as GB2312, then GBK, then GB18030 were developed in succession: GB2312 is the early standard, GBK extends it, and GB18030 is the current national standard with the widest coverage and a full mapping to Unicode. All of them are ASCII-compatible for English text but not fully compatible with each other. New programs should prefer UTF-8 and only touch these encodings when dealing with legacy files; if a Chinese encoding is truly required, choose GB18030 or GBK, not the long-obsolete GB2312. However, because different countries mapped different characters to the same byte values, opening a file with the wrong encoding led to garbled text (known as *mojibake*).
 
-To resolve this conflict, the industry introduced **Unicode**—a universal character set mapping every character in human writing to a unique number. Unicode can be serialized into bytes using various formats. Windows uses **UTF-16**, which represents characters with 16-bit units. However, the internet standard is **UTF-8**, a variable-width encoding that uses 1 to 4 bytes per character. UTF-8 is highly efficient, backward compatible with ASCII, and is Python's default encoding format.
+To resolve this conflict, the industry introduced **Unicode**—a universal character set mapping every character in human writing to a unique number. Unicode defines the character set (one code point per character), but serializing code points into bytes can be done in several formats. UTF-16 uses 16-bit units, with characters outside the basic plane represented by pairs of units (surrogate pairs); Windows' internal APIs traditionally use UTF-16 (little-endian, i.e. UTF-16LE), which is one reason it can stumble over certain emoji. The dominant format today, however, is UTF-8, a variable-width encoding using 1 to 4 bytes per character, where English characters take a single byte and remain fully ASCII-compatible. UTF-8 is highly efficient, backward compatible with ASCII, and is Python's default encoding format.
 
 In most cases, converting between strings and bytes using the default encoding is sufficient. However, it may sometimes be necessary to convert a string to other encoding formats to ensure it displays correctly on devices that do not use UTF-8 encoding. The following code demonstrates the differences between several encoding formats.
 
@@ -326,10 +368,10 @@ chinese_str = "中文"
 
 # UTF-8 is Python's default encoding format
 print(chinese_str.encode('UTF-8'))     # Output: b'\xe4\xb8\xad\xe6\x96\x87'
-# UTF-16LE is Windows' encoding format
+# UTF-16LE is the encoding traditionally used by Windows' internal APIs
 print(chinese_str.encode('UTF-16LE'))  # Output: b'-N\x87e'
-# GB2312 is the most common non-Unicode Chinese encoding format
-print(chinese_str.encode('GB2312'))    # Output: b'\xd6\xd0\xce\xc4'
+# GB18030 is the current Chinese national standard (GBK is a subset; GB2312 is obsolete)
+print(chinese_str.encode('GB18030'))   # Output: b'\xd6\xd0\xce\xc4'
 ```
 
 As you can see, different encodings convert the same Chinese characters into different binary data.
@@ -339,12 +381,12 @@ English can also use these encoding formats:
 ```python
 english_str = "Hello"
 print(english_str.encode('UTF-8'))     # Output: b'Hello'
-print(english_str.encode('GB2312'))    # Output: b'Hello'
+print(english_str.encode('GB18030'))   # Output: b'Hello'
 print(english_str.encode('ASCII'))     # Output: b'Hello'
 print(english_str.encode('UTF-16LE'))  # Output: b'H\x00e\x00l\x00l\x00o\x00'
 ```
 
-UTF-8 and GB2312 are compatible with the ASCII standard for encoding English characters; they convert English characters into the same binary data as the ASCII standard. However, the UTF-16LE encoding used by Windows is not compatible with the ASCII standard.
+UTF-8 and GB18030 are compatible with the ASCII standard for encoding English characters; they convert English characters into the same binary data as the ASCII standard. UTF-16LE, however, is not ASCII-compatible: even English characters take two bytes.
 
 When decoding binary data back into a string, you must always use the same encoding format; otherwise, the result is likely not a correct string:
 
@@ -352,10 +394,10 @@ When decoding binary data back into a string, you must always use the same encod
 chinese_str = "中文"
 print(chinese_str.encode('UTF-8').decode('UTF-8'))        
 print(chinese_str.encode('UTF-16LE').decode('UTF-16LE')) 
-print(chinese_str.encode('GB2312').decode('GB2312'))
+print(chinese_str.encode('GB18030').decode('GB18030'))
 
 # The decodings above all correctly produce the string, but the following decoding will cause an error due to using the wrong encoding format
-# print(chinese_str.encode('UTF-8').decode('GB2312'))
+# print(chinese_str.encode('UTF-8').decode('GB18030'))
 
 english_str = "Hello"
 print(english_str.encode('UTF-8').decode('ASCII'))  # Output: Hello

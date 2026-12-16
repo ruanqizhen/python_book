@@ -8,7 +8,7 @@
 
 在过去，想要编写、运行和测试代码，通常需要在本地机器上安装特定的编程环境和工具。但随着技术的发展，我们现在可以直接在浏览器中使用在线的集成开发环境（IDE）来编写、运行和测试代码。这样，我们不再需要在自己的电脑上安装任何软件或工具，只需打开一个网页，就能直接编写并运行程序。Python 作为一种流行的编程语言，有许多针对其设计的在线 IDE。下面就来介绍如何使用在线 IDE 来编写 Python 程序。
 
-如果读者还没有自己常用的在线 IDE，可以在 Google 上搜索“online IDE”，能够找到非常多免费的在线编程网站，可以任意选择一个使用。在写作此书的时候，出现在搜索结果上的前两个 IDE 分别是：
+如果读者还没有自己常用的在线 IDE，可以在 Google 上搜索“online IDE”，能够找到非常多免费的在线编程网站，可以任意选择一个使用。这类网站的排名和存续变化很快，下面只是写作时常见的几个例子，不必纠结于具体哪一家：
 
 * [https://www.online-ide.com/online_python_ide](https://www.online-ide.com/online_python_ide)
 * [https://ideone.com/](https://ideone.com/)
@@ -21,7 +21,7 @@
 
 页面最主要的区域是一个文本框，把程序写在这里即可。编写代码后，可以运行它来查看结果。在线 IDE 通常都有一个“运行”或“执行”按钮，点击它，IDE 会在其服务器上执行你的代码，并将输出显示在屏幕上。上图编辑环境的下半部分是信息输出框，用于观察程序运行的状态、结果等信息。
 
-更高级的在线开发环境会有登录选项，如果用户创建一个账户，则可以把自己的程序长期存放在网站上，甚至也可以直接把程序链接分享给别人。未登录用户需要注意，关闭网页后，自己写的程序可能会丢失，如果需要留档，需要自己把程序下载到本地计算机上。当前，最著名的 Python 在线 IDE 是 [Google Colab](https://colab.research.google.com/ )，有很多开源项目就是在它上面进行开发和分享的。
+更高级的在线开发环境会有登录选项，如果用户创建一个账户，则可以把自己的程序长期存放在网站上，甚至也可以直接把程序链接分享给别人。未登录用户需要注意，关闭网页后，自己写的程序可能会丢失，如果需要留档，需要自己把程序下载到本地计算机上。另外还有一类以 Notebook 形式运行的在线环境，最著名的是 [Google Colab](https://colab.research.google.com/ )，有很多开源项目在它上面开发和分享；它本质上是下文要讲的 Jupyter Notebook 的云端版本，而不是传统意义上的 IDE。
 
 上面介绍的几个网站，写好 Python 程序都是在它们的服务器上运行的，它们会把运行结果显示在网页上。还有一类更轻量化的开发环境，它们会直接在用户的浏览器里运行 Python 程序。比如，这是一个调用 pyodide 搭建的页面 [https://qizhen.xyz/pyodide](https://qizhen.xyz/pyodide)；这是一个调用 brython 搭建的页面 [https://qizhen.xyz/brython](https://qizhen.xyz/brython)。这两个页面都是用来在浏览器运行 Python 程序的，可以用于学习时随手测试。这两类网页的原理并不相同：Pyodide 是把 CPython 解释器本身编译成了 WebAssembly（而不是 JavaScript），在浏览器里运行的是真正的 Python；而 Brython 才是把 Python 代码翻译成 JavaScript 再执行。
 
@@ -32,23 +32,47 @@
 
 如果在线开发环境不能满足需求了，你就需要把 Python 安装到自己的电脑上。
 
-这里有一个重要的选择：是安装官方原版还是 Conda 发行版？
+这里先说结论：**主线推荐官方 Python + 虚拟环境 + pyproject.toml**，再配上现代工具 [uv](https://docs.astral.sh/uv/) 管理版本、环境和依赖；Conda 降为一个可选项，主要留给重度依赖科学计算二进制包、或团队已经在用 Conda 的场景。
 
-- 官方原版：到 [Python 官网](https://www.python.org/downloads/)下载。它非常轻量，适合学习基础语法。
-- Conda 发行版（推荐）：如果你打算将来进行数据分析、机器学习开发，或者需要在电脑上同时跑多个不同版本的 Python，Conda 是更好的选择。它自带了 Python 解释器，所以安装了 Conda 后，通常就不需要再单独安装官方原版 Python 了。
+- 官方原版：到 [Python 官网](https://www.python.org/downloads/)下载。学习阶段装当前稳定版即可（本书写作时为 Python 3.15，3.14 也完全够用；3.9、3.10 等旧版本已经停止维护，不要再装）。它非常轻量，配合虚拟环境就能满足绝大多数项目。
+- uv：一个用 Rust 写成的极快工具，一个命令就能装好指定版本的 Python、创建虚拟环境、安装依赖。它正在迅速成为 Python 社区的主流选择，本书后面默认以它为例；不想用 uv 的读者，用官方 Python 自带的 venv + pip 也完全可以，原理是一样的。
+- Conda 发行版（可选）：如果你打算进行数据分析、机器学习开发，且依赖的库（如某些 CUDA 相关的包）用 pip 装起来很麻烦，Conda 仍然是一个省事的选择。它自带 Python 解释器，安装后通常不需要再单独装官方原版。
 
-Pythora 星球的居民通常面临复杂的项目需求。比如，某个老项目必须运行在 Python 3.9，而新项目必须使用 Python 3.12；或者一个项目依赖 PyTorch 1.x，另一个需要 PyTorch 2.x。如果只安装一个 Python，解决这些冲突会非常令人头秃。因此，Pythora 居民一般使用 Conda 来为每个项目创建独立的“平行宇宙”（虚拟环境）。
+Pythora 星球的居民通常面临复杂的项目需求。比如，某个老项目还停留在 Python 3.11，而新项目想用 Python 3.15 的新特性；或者一个项目依赖 PyTorch 1.x，另一个需要 PyTorch 2.x。如果把所有库都装进同一个 Python，解决这些冲突会非常令人头秃。因此，Pythora 居民一般为每个项目创建独立的“平行宇宙”（虚拟环境）：每个项目有自己的解释器版本和自己的一套库，互不干扰。项目需要哪些库、用什么 Python 版本，统一写进项目根目录的 `pyproject.toml` 文件，这样换一台电脑也能一键复现同样的环境。
 
-### 使用 Conda 管理环境
+### 使用 uv 管理环境（推荐）
 
-在开源社区中，最流行的 Conda 发行版是 [Miniconda](https://docs.conda.io/en/latest/miniconda.html )（精简版，只包含核心）和 [Anaconda](https://www.anaconda.com/ )（全家桶版，包含几乎所有科学计算库，体积较大）。初学者推荐安装 Anaconda，省去后续安装各种库的麻烦。
+先按 [uv 官方文档](https://docs.astral.sh/uv/getting-started/installation/)装好 uv（一条命令的事）。然后新建一个项目并运行它：
+
+```sh
+uv init game          # 创建项目，生成 pyproject.toml 等文件
+cd game
+uv add requests       # 把 requests 加入依赖，并自动建好虚拟环境 .venv
+uv run python main.py # 在该项目的虚拟环境里运行程序
+```
+
+`uv init` 默认会用当前最新的 Python；如果老项目必须用某个旧版本，可以先 `uv python install 3.11` 装好那个版本，再在项目里 `uv python pin 3.11` 固定住。虚拟环境就建在项目目录下的 `.venv` 文件夹里，在 VS Code 或 PyCharm 中配置解释器时，把解释器路径指向 `.venv` 里的 Python 即可。
+
+不想引入 uv 的话，官方 Python 自带的 venv 也能做同样的事，只是慢一些、命令多一些：
+
+```sh
+python3 -m venv .venv            # 创建虚拟环境（Windows 上把 python3 换成 python）
+source .venv/bin/activate        # 激活（Windows 上是 .venv\Scripts\activate）
+pip install requests             # 在虚拟环境里装库
+```
+
+激活之后，命令提示符前会多出一个 `(.venv)`，表示当前处在这个项目的环境里。此后安装的任何库都只进这个环境，不会影响外面的系统 Python，反之亦然。
+
+### 使用 Conda 管理环境（可选）
+
+如果决定走 Conda 路线，先要注意许可问题：Anaconda 公司提供的发行版和默认软件源，对员工超过 200 人的营利组织是收费的（个人、教育和小型组织免费）。不想碰这个许可的话，可以改用社区维护的 [Miniforge](https://github.com/conda-forge/miniforge)，它默认使用免费的 conda-forge 软件源，命令与 Conda 完全一样；[Miniconda](https://docs.conda.io/en/latest/miniconda.html) 则是 Anaconda 的精简版，只包含核心工具。体积庞大的 Anaconda 全家桶如今已不太推荐预装，需要什么库再装什么即可。
 
 在安装 Conda 后，打开终端（Windows 上是 Anaconda Prompt），你会发现提示符前多了一个 `(base)`，这表示你当前处在默认的基础环境中。
 
-假设我们要编写一个游戏，为了避免它与其他程序冲突，我们为其创建一个独立的新环境，起名为 `game`，并指定 Python 版本为 3.9：
+假设我们要编写一个游戏，为了避免它与其他程序冲突，我们为其创建一个独立的新环境，起名为 `game`，并指定 Python 版本为 3.14：
 
 ```sh
-(base) qizhen@deep:~$ conda create --name game python=3.9
+(base) qizhen@deep:~$ conda create --name game python=3.14
 
 ```
 
@@ -58,8 +82,8 @@ Pythora 星球的居民通常面临复杂的项目需求。比如，某个老项
 (base) qizhen@deep:~$ conda env list
 # conda environments:
 #
-base                  * /home/qizhen/anaconda3
-game                     /home/qizhen/anaconda3/envs/game
+base                  * /home/qizhen/miniforge3
+game                     /home/qizhen/miniforge3/envs/game
 
 ```
 
@@ -72,19 +96,17 @@ game                     /home/qizhen/anaconda3/envs/game
 ```
 
 可以看到，命令提示符从 `(base)` 变成了 `(game)`。现在，你在这个环境里安装的任何库，都不会影响到外面的 `base` 环境，反之亦然。
-
-
 ## 专业的本地 IDE
 
 Python 的解释器只提供了最简单的命令行界面。在命令行环境下运行“python”命令，就可以启动 Python 环境，然后输入代码运行：
 
 ![](images/002.png "命令行环境")
 
-这显然不是一个特别舒适的编程环境。一个更好的方法是在读者最喜欢的文本编辑器中（比如，在 Pythora 星球上，最流行的文本编辑工具是 Notepad++）编写代码，编写好全部代码后，调用 python 命令运行整个程序。市面上还存在着各式各样专用于代码编辑的工具，它们比普通的文本编辑器更适合编写程序。目前最流行的免费 Python IDE 是 Visual Studio Code（VS Code） 和 PyCharm。如果读者同时使用多种编程语言，VS Code 是一个非常好的选择；如果 Python 是读者唯一使用的编程语言，那么 PyCharm 会更加适合。
+这显然不是一个特别舒适的编程环境。一个更好的方法是在读者最喜欢的文本编辑器中（比如，在 Pythora 星球上，最流行的文本编辑工具是 Notepad++）编写代码，编写好全部代码后，调用 python 命令运行整个程序。市面上还存在着各式各样专用于代码编辑的工具，它们比普通的文本编辑器更适合编写程序。目前最流行的 Python IDE 是 Visual Studio Code（VS Code） 和 PyCharm。如果读者同时使用多种编程语言，VS Code 是一个非常好的选择；如果 Python 是读者唯一使用的编程语言，那么 PyCharm 会更加适合。
 
 ### Visual Studio Code （VS Code） 
 
-VS Code 是一个轻量级、高度可配置的代码编辑器，支持各种语言和工具。在 [Visual Studio Code 官方网站](https://code.visualstudio.com/ )可以下载并安装 VS Code。 VS Code 可用于编写和运行多种编程语言的程序。针对 Python，可以在 VS Code 中点击左侧工具栏的扩展图标（或按 Ctrl+Shift+X），然后搜索“Python”。选择由 Microsoft 提供的 Python 扩展并安装，就可以获得专为 Python 提供的语法高亮、智能感知、代码格式化、调试、Linting 等功能。
+VS Code 是一个轻量级、高度可配置的代码编辑器，支持各种语言和工具。在 [Visual Studio Code 官方网站](https://code.visualstudio.com/ )可以下载并安装 VS Code。 VS Code 可用于编写和运行多种编程语言的程序。针对 Python，可以在 VS Code 中点击左侧工具栏的扩展图标（或按 Ctrl+Shift+X），然后搜索“Python”。选择由 Microsoft 提供的 Python 扩展并安装，就可以获得专为 Python 提供的语法高亮、智能感知、调试等功能。这个扩展内部又分工明确：智能补全、类型检查等语言服务由 Pylance 提供；代码检查（lint）与格式化则推荐再装一个 Ruff 扩展——Ruff 是目前社区主流的检查/格式化工具，速度极快，一个工具顶过去的 flake8、black、isort 等好几个。
  
 下图是在 VS Code 中打开的一个 Python 程序：
 
@@ -96,13 +118,13 @@ VS Code 是一个轻量级、高度可配置的代码编辑器，支持各种语
 
 在 Python 文件编辑器的顶部，读者应该会看到一个绿色的运行按钮。点击它，就可以执行当前 Python 文件。读者也可以右键点击编辑器，然后选择“在 Python 终端中运行”来执行代码。
 
-VS Code 也提供了调试、版本控制、虚拟环境管理等几乎所有软件开发中常用的功能。另外 VS Code 社区提供了许多有用的扩展，帮助程序员处理 Python 项目，比如 Python Test Explorer 插件可以帮助运行和调试 Python 单元测试等。
+VS Code 也提供了调试、版本控制、虚拟环境管理等几乎所有软件开发中常用的功能。单元测试也不需要再装额外的插件：Python 扩展已经把测试发现、运行和调试集成进了 VS Code 内置的测试面板（左侧烧瓶图标），pytest 或 unittest 写的测试都能在那里一键运行。
 
 ### PyCharm
 
 PyCharm 是 JetBrains 提供的一款专业的 Python IDE（集成开发环境），被广大开发者誉为 Python 开发的神器。它集成了许多强大的功能，包括代码补全、智能提示、调试、测试支持、版本控制等，使得 Python 开发变得高效和便捷。
 
-从 [PyCharm 官方网站](https://www.jetbrains.com/pycharm/) 下载 PyCharm。PyCharm 提供了专业版（付费）和社区版（免费）两个版本。对于个人使用，免费社区版足够了。
+从 [PyCharm 官方网站](https://www.jetbrains.com/pycharm/) 下载 PyCharm。过去 PyCharm 分免费的社区版和付费的专业版两个产品，现在已经合并为一个统一的 PyCharm：免费的核心功能（编辑、运行、调试、版本控制等）人人可用，更高级的功能（如 Web 框架支持、数据库工具、远程开发等）则需要 Pro 订阅。对于个人学习，免费核心已经足够了。
 
 PyCharm 的用法与 VS Code 非常类似，只是界面略有不同。在 PyCharm 中，可以创建多个 Python 项目，然后为每个项目选择合适的解释器和虚拟环境。除了运行、调试、代码管理等基本功能，PyCharm 也有大量的扩展插件可供选择。无论是新手还是资深开发者，PyCharm 都可以极大地提高 Python 开发的效率和质量。
 
@@ -112,7 +134,7 @@ PyCharm 的用法与 VS Code 非常类似，只是界面略有不同。在 PyCha
 
 ## 基于网页的编程环境
 
-传统的 IDE 往往是一个独立的应用程序，但近些年，这类没有独立用户界面，依赖网页浏览器提供界面的编程环境开始流行。Jupyter Notebook 及其升级版 JupyterLab 是这其中的典型代表。上文介绍的 Google Colab 也是 Jupyter Notebook 的一个衍生版。
+传统的 IDE 往往是一个独立的应用程序，但近些年，这类没有独立用户界面，依赖网页浏览器提供界面的编程环境开始流行。Jupyter Notebook 及其升级版 JupyterLab 是这其中的典型代表。上文提到的 Google Colab 就属于这一类，它是 Jupyter Notebook 的云端衍生版。
 
 Jupyter Notebook 是一个开源的交互式编程环境。它本身不是一个应用程序，而是一个网页服务，启动这个服务，就可以在网页浏览器中，打开相关的网页，编辑运行程序了。与传统的 IDE 相比，它有几个非常显著的优点： 
 
@@ -129,11 +151,15 @@ Jupyter Notebook 尤其受到数据科学家、研究人员和学者的欢迎。
 
 ### 安装与使用：
 
-如果你安装了 Anaconda，Jupyter 已经内置其中，无需安装。如果你使用的是官方 Python，需要通过命令行安装：
+Jupyter 应该装进项目的虚拟环境里，而不是系统的 Python 里。原因在于：许多 Linux 发行版和 Homebrew 把系统 Python 标记为“外部管理”（externally-managed，见 PEP 668），直接对系统 Python 执行 `pip install` 会被拒绝并报错——这不是故障，而是系统在保护自己不被 pip 改坏。正确的做法是先激活项目的虚拟环境（或用 uv），再在里面安装：
 
 ```sh
+uv add jupyterlab        # 用 uv 的项目
+# 或者激活 .venv 之后：
 pip install jupyterlab
 ```
+
+如果用的是 Conda 环境，同样先 `conda activate` 进入环境再安装；Anaconda 全家桶则已经内置了 Jupyter。
 
 在命令行或终端中，输入以下命令，将会启动一个编程所需的网页服务：
 
@@ -141,7 +167,7 @@ pip install jupyterlab
 jupyter lab
 ```
 
-它会自动在浏览器中打开编程界面。如果网页没有自动打开，或不小心被关闭了，读者也可以自己打开浏览器，输入网址： `http://localhost:8888/` 重新打开编程页面。
+它会自动在浏览器中打开编程界面。注意启动时终端会打印一个带 token 的网址，形如 `http://localhost:8888/lab?token=一串随机字符`——这个 token 是本地服务的安全凭证，浏览器通常会通过它自动完成登录。如果网页没有自动打开，或不小心被关闭了，不要只输入光秃秃的 `http://localhost:8888/`（那样会被要求输入 token），而应复制终端里打印的完整带 token 网址粘贴到浏览器中打开；也可以在终端运行 `jupyter lab list` 重新查看带 token 的网址。
 
 在打开的主页面上，点击“New”按钮，选择你的目标编程语言，如 Python 3，就可以创建一个新的 Notebook 文件。我们称每个程序为一个“Notebook”。在新的 Notebook 中，你可以输入 Python 代码并点击“Run”按钮（或按 Shift + Enter）执行。点击页面上方的“+”按钮可以添加新的单元格。你可以在单元格中选择“Markdown”模式，然后输入 Markdown 文本或 LaTeX 方程。点击页面上方的保存按钮（或按 Ctrl + S）可以保存当前的程序。如果需要退出编程环境，可以在关闭浏览器标签后，回到命令行并按 Ctrl + C 终止 Jupyter Notebook 服务。
 

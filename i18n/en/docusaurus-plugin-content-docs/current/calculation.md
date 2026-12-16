@@ -24,13 +24,31 @@ print(8 % 3)  # Output: 2
 print(2 ** 4) # Output: 16
 ```
 
-The `+` and `-` symbols also act as unary operators to specify positive or negative signs (e.g., `+2`, `-5`). Unary sign operators have higher precedence than standard binary arithmetic operators. What do you think the following lines will output?
+The `+` and `-` symbols also act as unary operators to specify positive or negative signs (e.g., `+2`, `-5`). What do you think the following lines will output?
 
 ```python
-print(2*-5)
-print(1+++2)
-print(1+-+-+-+-+2)
+print(2*-5)          # Output: -10
+print(1+++2)         # Output: 3
+print(1+-+-+-+-+2)   # Output: -1
 ```
+
+Unary minus combined with the power operator `**` follows a rule that trips up many people: `**` binds more tightly than a minus sign on its left, but less tightly than a minus sign on its right. So `-2**2` means `-(2**2)` and equals -4, not 4; to square negative two you must add parentheses yourself, `(-2)**2`. Meanwhile `2**-2` means 2 to the power of -2 and equals 0.25, no parentheses needed:
+
+```python
+print(-2**2)     # Output: -4
+print((-2)**2)   # Output: 4
+print(2**-2)     # Output: 0.25
+```
+
+Floor division `//` and modulo `%` with negative numbers also defy first intuition. Python's `//` rounds toward negative infinity (floor), not toward zero, and the sign of `a % b` follows the divisor. The two always satisfy `a == (a//b)*b + a%b`:
+
+```python
+print(-8 // 3)        # Output: -3, not -2
+print(-8 % 3)         # Output: 1, not -2
+print(divmod(-8, 3))  # Output: (-3, 1); divmod returns quotient and remainder together
+```
+
+`divmod(a, b)` computes `a//b` and `a%b` in one go and returns them as a pair — the convenient choice when you need both.
 
 ### Number Bases
 
@@ -61,7 +79,9 @@ y = '0b101010'
 print(int(y, 0))  # Output: 42; base 0 means auto-detect the base from the prefix
 ```
 
-You can also use `int()` to convert floating-point numbers or numeric strings into integers.
+You can also use `int()` to convert floating-point numbers or numeric strings into integers. Numeric literals may contain underscores as digit separators for readability; they are ignored, so `1_000_000` is one million and `0xFF_FF` is also legal.
+
+One limit worth knowing: converting between integers and strings is capped at 4300 decimal digits by default, beyond which Python raises `ValueError`. This is a security guard against denial-of-service attacks using absurdly long digit strings; normal code never comes close. If you truly need more, `sys.set_int_max_str_digits()` adjusts the limit.
 
 ## Floats
 
@@ -117,6 +137,8 @@ print(0.1 + 0.2)  # Output: 0.30000000000000004 instead of 0.3
 
 Because of this, you should never compare floating-point numbers directly for exact equality (`==`). Instead, check if their difference falls within a tiny tolerance threshold.
 
+When a task demands exact decimal arithmetic (money is the classic case), use `decimal.Decimal` from the standard library: it follows decimal rules, so `Decimal("0.1") + Decimal("0.2")` is exactly `Decimal("0.3")`. When you want exact fractions instead, there is `fractions.Fraction`: `Fraction(1, 3) + Fraction(1, 6)` equals `Fraction(1, 2)`. Both are slower than float, so use them only when exactness matters.
+
 ## Advanced Mathematical Operations
 
 Beyond basic arithmetic, Python provides many built-in functions for numerical computation, such as `abs()`, `round()`, `max()`, `min()`, `sum()`, and others. These functions are highly intuitive:
@@ -134,6 +156,28 @@ For advanced math operations, Python provides the built-in `math` and `statistic
 import math
 print(math.sqrt(2.3))  # Output: 1.51657508881031
 ```
+
+## Bitwise Operators
+
+Integers can also be manipulated bit by bit in binary. The six operators are:
+
+* `&` bitwise AND: a result bit is 1 only where both operands have 1.
+* `|` bitwise OR: a result bit is 1 where either operand has 1.
+* `^` bitwise XOR: a result bit is 1 where the operands differ, 0 where they match.
+* `~` bitwise NOT: flips every bit. Note that `~x` equals `-x - 1`, so `~5` is -6.
+* `<<` left shift: shifts all bits left, equivalent to multiplying by a power of two.
+* `>>` right shift: shifts all bits right, equivalent to floor-dividing by a power of two.
+
+```python
+print(5 & 3)    # Output: 1    (101 & 011 = 001)
+print(5 | 3)    # Output: 7    (101 | 011 = 111)
+print(5 ^ 3)    # Output: 6    (101 ^ 011 = 110)
+print(~5)       # Output: -6
+print(5 << 2)   # Output: 20   (equivalent to 5 * 4)
+print(20 >> 2)  # Output: 5    (equivalent to 20 // 4)
+```
+
+Bitwise operations show up when handling flag bits, permission masks, and protocol fields; everyday business code rarely needs them, so recognizing them is enough. Do not confuse `&` and `|` with the logical operators `and` and `or`: the bitwise ones compute per bit and never short-circuit, while the logical ones look at overall truthiness and do short-circuit.
 
 ## Complex Numbers
 
@@ -193,6 +237,8 @@ y = 25
 print(20 < x < y < 30)   # Output: True
 ```
 
+Chained comparisons come with one easily overlooked guarantee: the middle expression is evaluated only once. In `1 < f() < 10`, `f()` is called a single time, not twice as the expansion `(1 < f()) and (f() < 10)` would suggest. That matters when the middle expression has side effects or is expensive.
+
 Although some other operators can also be used in chained comparisons, doing so often reduces code readability and is therefore not recommended.
 
 ### Floating-Point Equality
@@ -236,7 +282,7 @@ print(not_a_number == not_a_number)                   # Output: False
 
 While `==` compares the *values* of two objects (e.g., `a == b`), you sometimes need to check if two variables point to the *exact same object in memory*.
 
-The built-in `id()` function returns the unique memory address of an object. If two variables share the same ID, they reference the same object:
+The built-in `id()` function returns an object's identity number. If two variables share the same ID, they reference the same object. (In CPython, `id()` happens to return the object's memory address, but that is merely a CPython implementation detail; the language only guarantees the value is unique and constant for the object's lifetime, so do not rely on it being an address.)
 
 ```python
 a = None
@@ -249,9 +295,9 @@ print(id(b))     # Output: a different address
 print(id(c))     # Output: yet another different address
 ```
 
-The output of the program above may differ each time it runs, because the program may place data at different memory addresses on each run.
+The output of the program above may differ each time it runs, because the program may place data at different memory addresses on each run. But one hard rule holds: **two different objects that are alive at the same time always have different ids**. An id can only be reused by a new object after the old one has been reclaimed. So when comparing two variables that are both still alive, equal ids always mean the same object — collisions cannot happen by chance.
 
-Instead of comparing IDs manually, you should use the `is` operator. The expression `x is y` is a faster and cleaner equivalent to `id(x) == id(y)`. Its negation is `is not`:
+Instead of comparing IDs manually, you should use the `is` operator. The expression `x is y` is a cleaner equivalent to `id(x) == id(y)`. Its negation is `is not` — note that `is not` is a single operator, not `is` followed by `not`; likewise, the membership operator `not in` is a single operator. When reading `x is not y` or `x not in lst`, do not mentally split them apart:
 
 ```python
 x = [1,2]    
@@ -289,9 +335,9 @@ y = "Pythora" + " " + "星球"
 print(x is y)   # Returns True in most cases
 ```
 
-However, this caching behavior is an internal implementation detail and is not guaranteed for all values. Therefore, never rely on `is` to check for value equality; always use `==`.
+However, this caching behavior is an internal implementation detail of CPython and is not guaranteed. The two common forms are the small-integer cache — CPython pre-caches the integers from -5 to 256, so with `a = 5; b = 5`, `a is b` is True, but with 1000 it may not be — and string interning, where identifier-like string literals are often merged into a single object. Both can change with the version or the exact way the code is written, so never rely on `is` to check for value equality; always use `==`. In fact, writing a literal next to `is`, as in `x is 5`, makes Python emit a `SyntaxWarning`, because you almost certainly meant `==`.
 
-For mutable data types, Python generally allocates separate memory spaces for separate data objects to prevent changes to one from affecting the other. Occasionally, when a previous data object can be removed from memory, Python may reuse that memory space, potentially causing two mutable data objects to share the same memory space.
+For mutable data types, Python generally allocates separate memory for separate objects to prevent changes to one from affecting the other. As noted above, an id may be reused, but only after the previous object has been reclaimed; while two objects are both alive, their ids are guaranteed to differ.
 
 ### Logical Operations
 
@@ -346,7 +392,7 @@ print(0 or [])     # Output: []
 print(2 and [])    # Output: []
 ```
 
-Note operator precedence: comparison operators like `is not` have higher precedence than the logical `not` operator. Use parentheses to prevent issues:
+Note operator precedence: `not` binds less tightly than comparisons, so `not x is None` actually means `not (x is None)`. And `is not` is itself a single comparison operator, with the same precedence as `==` and `is`:
 
 ```python
 print(False is not None)     # Output: True
@@ -378,6 +424,8 @@ Commonly used compound assignment operators in Python include:
 - `>>=` : Right shift assignment
 
 Unlike languages like C/C++ or Java, Python does not support unary increment or decrement operators like `i++` or `--i`. You must use `i += 1` or `i -= 1`. (Note that writing `++i` is syntactically valid in Python, but it acts as two unary positive signs and has no effect on the value of `i`).
+
+While we are here, meet the assignment expression, nicknamed the walrus operator `:=`. Ordinary assignment is a statement and cannot appear where a value is expected; `:=` assigns inside an expression and yields the assigned value, as in `if (n := len(data)) > 10:`, which stores the length in `n` and then compares it, avoiding computing it twice. It suits this "compute once, use twice" pattern, but readability comes first — do not sprinkle it everywhere just because you can.
 
 ## Exercises
 - Calculate the area and circumference of a circle with radius r.
