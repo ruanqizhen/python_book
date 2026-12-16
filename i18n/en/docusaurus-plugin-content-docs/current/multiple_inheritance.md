@@ -109,9 +109,9 @@ Interfaces allow a class to support multiple functional behaviors without the ri
 
 ## Abstract Classes
 
-Python does not provide a native `interface` keyword, but it implements equivalent functionality using **abstract classes**.
+Python has no `interface` keyword like Java or C#, but the interface idea has two homes in Python: **abstract classes** (ABCs), covered in this section, and `typing.Protocol`, introduced in Python 3.8, which is Python's structural interface. How to choose between them gets its own comparison at the end of this section; first, abstract classes.
 
-An **abstract method** is a method declared in a base class that has no implementation; it serves as a contract that subclasses must implement. A class containing one or more abstract methods cannot be instantiated directly, as it is incomplete. Such a class is called an **abstract class** (or **abstract base class**).
+An **abstract method** is a method declared in a base class that has no implementation; it serves as a contract that subclasses must implement. As long as a class still has unimplemented abstract methods, it cannot be instantiated directly, as it is incomplete. Such a class is called an **abstract class** (or **abstract base class**). More precisely, instantiation is governed by the class attribute `__abstractmethods__`, the set of abstract methods not yet implemented: once a subclass implements them all, the set becomes empty and the subclass can be instantiated. Conversely, a class that inherits from `ABC` but declares no abstract methods has an empty `__abstractmethods__` to begin with and can be instantiated directly — what makes a class abstract is having unimplemented methods, not inheriting from `ABC`.
 
 In our furniture system, we should not be able to instantiate a generic `Furniture` object; any piece of inventory must be a specific type of furniture (like a chair or a table). If a developer tries to instantiate `Furniture` directly, it is likely a design error. Therefore, `Furniture` is a perfect candidate for an abstract class.
 
@@ -207,9 +207,45 @@ combo.place_tablecloth()
 combo.place_pillow()
 ```
 
+## ABC vs. Protocol
+
+Abstract classes cover one half of the interface idea. The other half is `typing.Protocol` (Python 3.8+), Python's structural interface. The fundamental difference is what makes a class count as implementing an interface:
+
+- **An ABC is nominal subtyping**: a class must explicitly inherit from the abstract class (or be registered as a virtual subclass with `register()`) to count as its subtype. The payoff is runtime enforcement — try to instantiate a subclass that has not implemented every abstract method and Python raises immediately — and the abstract class can carry concrete methods that all subclasses share. The cost is coupling: every implementation must know about and depend on the abstract class, even if it lives in a third-party library or cannot be modified.
+- **A Protocol is structural subtyping**: a class counts as implementing the protocol if it has the right shape — the methods and attributes the protocol declares — without inheriting from anything or even knowing the protocol exists. This is duck typing made official in the type system: the old informal agreement "it just needs a `speak` method" can now be written down as a Protocol and verified by a static type checker such as mypy. The cost is that there is no runtime enforcement; a mismatch surfaces in the type checker or in tests, not at instantiation.
+
+A minimal example. Suppose we care about exactly one capability, "can be assembled":
+
+```python
+from typing import Protocol
+
+class Assemblable(Protocol):
+    def assemble(self) -> None: ...
+
+class Chair:            # Does not inherit from Assemblable
+    def assemble(self) -> None:
+        print("Chair assembled")
+
+class Table:            # Does not inherit either
+    def assemble(self) -> None:
+        print("Table assembled")
+
+def prepare(item: Assemblable) -> None:
+    item.assemble()
+
+prepare(Chair())   # Type-checks: Chair structurally matches Assemblable
+prepare(Table())   # Also type-checks
+```
+
+`Chair` and `Table` have never heard of `Assemblable`, yet because both provide an `assemble` method with a matching signature, the type checker accepts them as `Assemblable`. With an ABC, both would have had to inherit from it explicitly.
+
+Two practical notes. First, a Protocol itself cannot be instantiated; it only describes a shape. Second, if you do need `isinstance` checks against a protocol at runtime, decorate it with `@runtime_checkable` — but the runtime check can only confirm that a method exists, not that its signature matches, so treat it as a coarse filter, not a substitute for static checking.
+
+So which should you choose? A rule of thumb: use an ABC when you need shared implementation, runtime enforcement that subclasses fill in the blanks, or when the classes already live in one inheritance hierarchy; use a Protocol when you only want to say "I need an object with these methods" and keep implementations decoupled from the interface — especially when they come from third-party or pre-existing code. For interface-oriented design principles, Protocol often fits Python's duck-typing style better, as the [design principles](oop_design) chapter discusses further.
+
 ## MixIn
 
-While abstract base classes establish contracts, they do not resolve duplicate implementation details. In the refactored code above, the `set_material()` method has identical implementations across all three concrete classes, yet we had to write the code repeatedly.
+While abstract base classes establish contracts, note that an ABC can also provide concrete methods for subclasses to share. In the refactored code above, `set_material()` ended up repeated in all three concrete classes only because we declared it abstract; if every subclass implements it identically, the implementation can live in the abstract class itself, leaving only the genuinely differing parts abstract.
 
 Fortunately, Python's dynamic nature and reliance on **duck typing** make multiple inheritance far cleaner than in static languages. Because Python prioritizes an object's runtime behavior over its explicit type declaration, whether a table-chair combo inherits directly from a `Table` class or a `TableInterface` is architecturally irrelevant. What matters is that the combo object implements the expected methods.
 

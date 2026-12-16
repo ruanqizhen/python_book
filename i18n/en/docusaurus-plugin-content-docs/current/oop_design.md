@@ -10,7 +10,7 @@ If we fail to plan for these extensions during the design phase, implementing th
 
 We have already explored the three core pillars of object-oriented programming: [encapsulation](class#encapsulation), [inheritance](class#inheritance), and [polymorphism](class#polymorphism). When designing systems, these three features remain your primary tools. That is, you must decide what attributes and methods a class should possess, and how classes should inherit behaviors from one another. In this chapter, we will shift our focus to other essential design concepts and relationships, such as dependency, composition, and aggregation.
 
-Additionally, we will examine the SOLID principles—a set of five design guidelines popularized by computer scientist Robert C. Martin. These principles represent industry best practices for designing maintainable and extendable object-oriented software:
+Additionally, we will examine the SOLID principles—a set of five design guidelines published by computer scientist Robert C. Martin around 2000 (several of them in his 2000 paper *Design Principles and Design Patterns*), for which Michael Feathers later coined the acronym SOLID. These principles represent industry best practices for designing maintainable and extendable object-oriented software:
 
 - S - Single Responsibility Principle (SRP)
 - O - Open/Closed Principle (OCP)
@@ -23,7 +23,7 @@ These five principles are fundamental to robust software design. Although their 
 
 ## Abstraction
 
-Abstraction involves identifying common characteristics across different classes and extracting them into a general, high-level model. In Python, this model is represented as an abstract class. An abstract class defines common attributes and method interfaces without specifying their concrete implementations. By hiding unnecessary implementation details and exposing only what is critical, abstraction simplifies system design and reduces complexity. Moreover, sharing attributes and behaviors in a parent class prevents code duplication, making it easy to create specialized concrete subclasses.
+Abstraction involves identifying common characteristics across different classes and extracting them into a general, high-level model. In Python, this model can be represented as an abstract class, or as a `typing.Protocol` — the former requires subclasses to inherit explicitly, the latter only requires a matching shape; see the comparison in the [multiple inheritance](multiple_inheritance#abc-vs-protocol) chapter. An abstract class defines common attributes and method interfaces without specifying their concrete implementations. By hiding unnecessary implementation details and exposing only what is critical, abstraction simplifies system design and reduces complexity. Moreover, sharing attributes and behaviors in a parent class prevents code duplication, making it easy to create specialized concrete subclasses.
 
 For example, in a pet store system, we might have multiple animal types like cats and dogs. While they differ in many ways, they share core behaviors: every animal has a name, eats food, and makes a sound. We can capture these shared traits in an [abstract class](multiple_inheritance#abstract-classes) called `Animal`:
 
@@ -224,6 +224,32 @@ class ReportService:
 
 Now, `ReportService` is completely decoupled from concrete report generators. We can inject any subclass of `Report` at runtime without modifying a single line of code in `ReportService`.
 
+In Python, this "abstraction" has a second spelling: define the interface as a `typing.Protocol`. The point of DIP is to depend on an abstraction rather than a concrete class, and a Protocol is the abstraction that fits duck typing best — it describes only the required shape and asks implementations to inherit from nothing:
+
+```python
+from typing import Protocol
+
+class Report(Protocol):
+    def generate(self) -> None: ...
+
+class PDFStudentReport:      # No need to inherit from Report
+    def generate(self):
+        print("Generate PDF report")
+
+class WebStudentReport:      # No inheritance here either
+    def generate(self):
+        print("Generate Web report")
+
+class ReportService:
+    def __init__(self, report: Report):
+        self.report = report
+
+    def create_report(self):
+        return self.report.generate()
+```
+
+Runtime behavior is identical to the ABC version, because Python calls methods by duck typing anyway. The difference is in static checking and in the direction of coupling: `PDFStudentReport` no longer needs to know that `Report` exists, so even a class from a third-party library that you cannot modify can be injected as long as it has a `generate` method, and the type checker verifies the signature for you. For when to pick an ABC versus a Protocol, see the comparison in the [multiple inheritance](multiple_inheritance#abc-vs-protocol) chapter. In short: ABC for shared implementation or runtime enforcement, Protocol for merely delimiting the shape of a dependency.
+
 ## Single Responsibility Principle
 
 The Single Responsibility Principle (SRP) states that a class should have one, and only one, reason to change.
@@ -275,7 +301,7 @@ SRP keeps classes small and focused. In team environments, it prevents developer
 
 ## Interface Segregation Principle
 
-The Interface Segregation Principle (ISP) states that clients should not be forced to depend on interfaces they do not use. In Python, where we use abstract base classes as interfaces, this means we should design small, focused abstract classes rather than large, bloated ones. A class inheriting from an abstract class must implement all of its abstract methods. If the parent class is too broad, subclasses are forced to write dummy implementations for methods they do not need.
+The Interface Segregation Principle (ISP) states that clients should not be forced to depend on interfaces they do not use. In Python, where interfaces can be abstract base classes or `typing.Protocol` protocols, this means we should design small, focused interfaces rather than large, bloated ones. A class inheriting from an abstract class must implement all of its abstract methods. If the parent class is too broad, subclasses are forced to write dummy implementations for methods they do not need.
 
 Let's illustrate this with our report service. Suppose we define a broad `StudentReport` abstract class that bundles report generation, emailing, and printing:
 
@@ -362,6 +388,8 @@ class WebStudentReport(ReportGeneratable, ReportEmailable):
 ```
 
 Now, `WebStudentReport` only inherits from the interfaces it actually needs, leaving the printing interface to classes like `PDFStudentReport`.
+
+Interface segregation sits even more naturally with Protocols: turn the three abstract classes above into three small Protocols and concrete classes need not declare any inheritance at all — whichever methods a class happens to provide, it automatically satisfies the corresponding protocols, and the type checker verifies each one structurally. "Small interfaces, satisfied on demand" is exactly what structural subtyping is good at; the ABC version wins when you want incomplete subclasses rejected at runtime. See the [multiple inheritance](multiple_inheritance#abc-vs-protocol) chapter for the trade-off.
 
 ## Association
 
@@ -474,6 +502,19 @@ dog.express_happiness()   # Output: "Wagging the tail."
 ```
 
 By composing the `Dog` class from smaller components, we keep each class simple and focused. If we need to modify how a leg joint moves in the future, we only edit the `Joint` class.
+
+### Composition over Inheritance
+
+This example illustrates a principle that experience keeps confirming: **favor composition over inheritance**. Inheritance binds subclass to parent at class-definition time, so any change to the parent can ripple into every subclass (the "fragile base class" problem), and it can only express a tree — add enough capabilities and the class count explodes. Composition breaks behavior into parts that can be swapped, added, or removed at runtime without disturbing each other. Composition should therefore be the default, and inheritance should have to justify itself.
+
+When is each appropriate? Four questions make a practical test:
+
+- **Is it a genuine "is-a" relationship?** Inheritance fits only when a subclass can replace its parent unconditionally in every context (the [Liskov Substitution Principle](#liskov-substitution-principle)) and the hierarchy is stable over time. Merely wanting to borrow a few methods is code reuse, not is-a — use composition (or a Mixin).
+- **Is it a "has-a" relationship?** A dog has legs, a car has an engine, a report service has a report generator. Whole-and-part, or user-and-tool, relationships call for composition.
+- **Must the behavior change at runtime?** Swapping one part for another implementation — reports switching from PDF to web format — is trivial with composition, which just holds a different object. Inheritance is fixed when the class is defined and cannot change.
+- **Do capabilities combine orthogonally?** If a class needs several unrelated capabilities at once, inheritance forces a thicket of intermediate classes; composition just holds a few more part objects, or describes the required shapes with small Protocols.
+
+The cost of composition is some forwarding code: for the dog to walk, `Dog` needs its own `walk` method that calls each leg in turn. When fields and forwarding multiply, `__getattr__`-based delegation can help — but do not retreat to inheritance just to save a few forwarding lines. Ask the four questions first, and when they point to composition, compose.
 
 ## Aggregation
 
