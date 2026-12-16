@@ -18,6 +18,15 @@ import pandas as pd
 
 下面示例代码，有些省略了导入过程了，测试时需要自行添加。
 
+### 先说清版本：pandas 3.0 的两个大变化
+
+本章按 pandas 3.x 讲解。3.0（2026 年初发布）有两个默认行为的大变化，拿旧教程对照时最容易对不上，先在这里交代清楚：
+
+1. **字符串列的默认类型变了**：以前字符串列的 dtype 显示为 `object`，3.0 起默认是专门的 `str` 类型。所以你在网上看到的旧示例输出里写着 `dtype: object`，自己跑出来却是 `str`，这不是你写错了。
+2. **Copy-on-Write（写时复制）成为唯一模式**：从一个 DataFrame 切出子表再修改，永远不会连带改动原表。随之而来，链式赋值 `df[df['Age'] > 25]['Name'] = '...'` 这种写法永远不会生效（它改的是临时副本），旧版本里那个著名的 `SettingWithCopyWarning` 警告也随之消失——现在不是警告，而是静默地什么都不发生。要改数据，请用 `df.loc[df['Age'] > 25, 'Name'] = '...'` 这种一步到位的写法。
+
+与之配套，本章的示例统一采用**赋值式**写法（`df = df.dropna()`），而不是老式的 `inplace=True`。`inplace` 本身没有被弃用，但它和 Copy-on-Write 的心智模型相悖，链式调用时还会静默失效，新代码不建议再用。另外，3.0 起日期时间列也不再默认使用纳秒分辨率，读入什么精度就保留什么精度。
+
 ## DataFrame 数据结构
 
 在 Pandas 库中，最主要使用的数据结构是 DataFrame，它为数据处理和分析提供了强大且灵活的工具。DataFrame 是一个二维的、表格型的数据结构，非常类似于 SQL 数据库表或 Excel 电子表格。DataFrame 可以存储不同类型的列，如整数、浮点数、字符串等。这是使用 pandas 库，最为常用的数据类型，我们经常使用它来读取数据库中的数据，或者是读取 csv, tsv 等文件格式中的数据。
@@ -63,7 +72,7 @@ b  夏建仁   21
 c  李拜天   19
 ```
 
-我们也可以使用 set_index 方法把某一列或某几列数据设置为索引。比如 `df.set_index('Name', inplace=True)` 将会把 Name 列设置为索引，数据会变成：
+我们也可以使用 set_index 方法把某一列或某几列数据设置为索引。比如 `df = df.set_index('Name')` 将会把 Name 列设置为索引，数据会变成：
 
 ```
        Age
@@ -82,7 +91,7 @@ import pandas as pd
 
 # 定义列名和数据类型
 data_types = {
-    'Name': 'object',  # object通常用于字符串
+    'Name': 'str',  # pandas 3.0 起字符串列的默认类型是 str（旧版本显示为 object）
     'age': 'int64',
 }
 
@@ -123,7 +132,7 @@ empty_df = pd.DataFrame(columns=data_types.keys()).astype(data_types)
 
 Pandas 也支持其它一些数据结构，但是使用频率远低于 DataFrame。所以其它数据类型就不多详述了，只用 Series 作为示例，简单说明一下：
 
-Series 是一维的标签化数组，可以容纳任何数据类型（整数、字符串、浮点数、Python 对象等）。每个 Series 对象都有一个索引，可以通过索引来访问数组中的单个数据项。Series 中的所有数据项必须属于同一数据类型。一旦创建，Series 的长度是固定的，不能改变。但是，可以改变里面的数据。Series 可以有一个轴标签，可以使用标签来访问数据。
+Series 是一维的标签化数组，可以容纳任何数据类型（整数、字符串、浮点数、Python 对象等）。每个 Series 对象都有一个索引，可以通过索引来访问数组中的单个数据项。Series 中的所有数据项通常属于同一数据类型。日常使用时可以把 Series 当作定长的一列数据；技术上用新标签赋值（比如 `s['f'] = 11`）也能把它扩容，但真要拼接数据，更推荐用 `pd.concat`，意图更清楚。Series 可以有一个轴标签，可以使用标签来访问数据。
 
 ```python
 import pandas as pd
@@ -203,7 +212,7 @@ pip install pandas openpyxl
 pip install pandas xlrd
 ```
 
-之后，就可以使用 to_excel() 和 read_excel() 函数来写入和读取 .xls和 .xlsx 格式的文件。这两个函数的参数与 to_csv(), read_csv() 函数非常类似。主要区别在于多了一个参数 sheet_name，用于指定工作表的名称，默认为 "Sheet1"。下面是一个简单示例：
+之后，就可以使用 to_excel() 和 read_excel() 函数来写入和读取 .xls和 .xlsx 格式的文件。这两个函数的参数与 to_csv(), read_csv() 函数非常类似。主要区别在于多了一个参数 sheet_name，用于指定工作表。注意两个函数的默认值并不一样：`read_excel` 默认 `sheet_name=0`，读的是第一张表，根本不看表名；只有 `to_excel` 写入时默认把表命名为 "Sheet1"。所以读一张首表不叫 Sheet1 的文件时，不写参数反而是对的，写了 `sheet_name='Sheet1'` 才会报错。下面是一个简单示例：
 
 ```python
 import pandas as pd
@@ -231,7 +240,7 @@ print(df_2)
 使用 Pandas ，读写数据库也需要先安装所需的模块：
 
 ```sh
-pip install sqlalchemy pymysql pyhive
+pip install sqlalchemy pymysql
 ```
 
 Pandas 使用 read_sql、read_sql_query 或 read_sql_table 函数来从数据库读取数据。首先，需要创建一个 SQLAlchemy 引擎对象，这个对象代表了数据库连接。
@@ -243,7 +252,8 @@ from sqlalchemy import create_engine
 # 示例为 SQLite 数据库，其他数据库的连接字符串格式可能不同
 engine = create_engine('sqlite:///mydatabase.db')
 
-# Hive 数据库代码类似： engine = create_engine('hive://hostname:port/database')
+# 连接字符串里若含密码，不要把密码硬编码进代码：从环境变量读取，如 os.environ['DB_PASSWORD']
+# Hive 等湖仓场景不要再用多年未维护的 pyhive，改走 Spark 或 Trino 的连接器（见 PySpark 一章）
 ```
 
 接下来使用 read_sql 函数或其变体从数据库中读取数据：
@@ -302,7 +312,7 @@ data = {'Name': ['刘备', '关羽', '张飞'],
 df = pd.DataFrame(data)
 
 # 把 City 列设置为索引
-df.set_index('City', inplace=True)
+df = df.set_index('City')
 
 # 通过行号选择行
 print(df.iloc[0])        # 输出第一行数据
@@ -352,7 +362,7 @@ print(df[df['City'] == '南阳'])     # 选择城市为南阳的行
 
 print(df[(df['Age'] > 25) & (df['City'] == '南阳')])  # 选择年龄大于25岁并且城市为南阳的行
 
-print(df[df['Age'] > 25]['Name'])  # 结合行条件和列选择
+print(df[df['Age'] > 25]['Name'])  # 结合行条件和列选择（只读可以这样写；赋值千万别链式写，见本章开头的 Copy-on-Write 说明）
 ```
 
 ### 访问单个数据
@@ -368,7 +378,7 @@ data = {'Name': ['孙权', '刘表', '曹操'],
 df = pd.DataFrame(data)
 
 # 把 Name 列设置为索引
-df.set_index('Name', inplace=True)
+df = df.set_index('Name')
 
 # 使用at访问元素
 sunquan_born = df.at['孙权', 'Born']
@@ -404,7 +414,7 @@ for col in df:
 
 #### 使用 iterrows 迭代行
 
-iterrows() 是一个生成器，它为 DataFrame 中的每一行产生一个元组（索引，系列）。这是最常用的按行迭代方法。
+iterrows() 是一个生成器，它为 DataFrame 中的每一行产生一个元组（索引，系列）。先泼一盆冷水：它应该是你的**最后手段**，而不是首选。能用整列运算（向量化）解决的，就不要逐行迭代；iterrows 不仅慢，还会把每行的数据强转成一个 Series，整型列到了行里可能变成浮点数。真要逐行处理，也优先考虑下面的 itertuples。
 
 ```python
 import pandas as pd
@@ -680,7 +690,7 @@ K3  NaN  NaN   C3   D3
 
 我们曾经在[统计测数](counter#pandas-库)一节，简要介绍了 DataFrame 的分组功能。这里再详细解释一下相关功能。 
 
-数据的分组通常是通过 groupby 方法来实现的。它可以按照某个或某些列的值对数据进行分组，然后对每个分组应用聚合函数、转换函数或过滤操作。groupby 方法 `DataFrame.groupby(by=None, axis=0, ...)` 有两个主要参数： by，用作分组依据的列名或列名列表，也可以是映射或函数； axis 表示分组的轴，默认为 0，按行分组，1 表示按列分组。
+数据的分组通常是通过 groupby 方法来实现的。它可以按照某个或某些列的值对数据进行分组，然后对每个分组应用聚合函数、转换函数或过滤操作。groupby 方法最主要的参数是 by，用作分组依据的列名或列名列表，也可以是映射或函数。（旧版本还有一个 axis 参数可以按列分组，已在 pandas 3.0 移除；真要按列分组，先把表转置。）另外注意 groupby 默认 `sort=True`，结果按分组键排序输出，而不是按数据里首次出现的顺序；想要保持出现顺序就写 `groupby('Name', sort=False)`。
 
 假设我们有以下 DataFrame：
 
@@ -703,7 +713,7 @@ grouped 是分组结果，接下来我们可以对这个分组结果进行各种
 
 ```python
 # 计算每个名字的平均分数
-mean_scores = grouped.mean()
+mean_scores = grouped.mean(numeric_only=True)
 print(mean_scores)
 
 # 输出：
@@ -714,6 +724,8 @@ print(mean_scores)
 # 许褚     8.25
 ```
 
+这里的 `numeric_only=True` 不能省。自 pandas 2.0 起，聚合函数的 `numeric_only` 参数默认是 False，意思是“对所有列都求平均”——包括 Kingdom 这样的字符串列，于是直接抛 TypeError。旧教程里光秃秃的 `grouped.mean()` 现在照抄就会报错。写上 `numeric_only=True`，或者只选要算的那一列 `grouped['Score'].mean()`，都是正确的修法。这个坑同样会出现在 `df.mean()`、`df.median()` 上，后文填充缺失值时还会再遇到。
+
 我们可以按多个列的组合进行分组，比如可以按照 Name 和 Kingdom 分组：
 
 ```python
@@ -721,7 +733,7 @@ print(mean_scores)
 grouped = df.groupby(['Name', 'Kingdom'])
 
 # 计算每个名字的平均分数
-mean_scores = grouped.mean()
+mean_scores = grouped.mean(numeric_only=True)
 print(mean_scores)
 
 # 输出：
@@ -909,17 +921,17 @@ dtype: int64
 
 ```python
 # 删除含有缺失值的行
-df.dropna(axis=0, inplace=True)
+df = df.dropna(axis=0)
 
 # 删除含有缺失值的列
-df.dropna(axis=1, inplace=True)
+df = df.dropna(axis=1)
 ```
 
-数据量少的时候，我们可能不希望删除任何数据。这时候可以考虑填充缺失值。最简单的是用常数进行填充： `df.fillna(value, inplace=True)`。不过实际项目中更常用的是用平均值或中位数进行填充：
+数据量少的时候，我们可能不希望删除任何数据。这时候可以考虑填充缺失值。最简单的是用常数进行填充： `df = df.fillna(value)`。不过实际项目中更常用的是用平均值或中位数进行填充：
 
 ```python
-df.fillna(df.mean(), inplace=True)    # 用平均值填充
-df.fillna(df.median(), inplace=True)  # 用中位数填充
+df = df.fillna(df.mean(numeric_only=True))    # 用平均值填充（numeric_only 的道理见数据分组一节）
+df = df.fillna(df.median(numeric_only=True))  # 用中位数填充
 ```
 
 ### 删除重复数据
@@ -1041,10 +1053,10 @@ df = pd.DataFrame({
 })
 
 # 重命名单个列
-df.rename(columns={'A': 'a'}, inplace=True)
+df = df.rename(columns={'A': 'a'})
 
 # 重命名多个列
-df.rename(columns={'B': 'b', 'a': 'alpha'}, inplace=True)
+df = df.rename(columns={'B': 'b', 'a': 'alpha'})
 ```
 
 另一种重命名列的方法是直接修改 DataFrame 的 columns 属性。
@@ -1058,7 +1070,7 @@ df.columns = ['new_name1', 'new_name2']
 set_axis方法也可以用来重命名列，它允许你同时设置行索引和列名。
 
 ```python
-df = df.set_axis(['new_name1', 'new_name2'], axis=1, inplace=False)
+df = df.set_axis(['new_name1', 'new_name2'], axis=1)
 ```
 
 ### 数据排序
@@ -1082,3 +1094,12 @@ df_sorted = df.sort_values(by='A')
 # 多列排序，根据列'A'升序和列'B'降序排序
 df_sorted = df.sort_values(by=['A', 'B'], ascending=[True, False])
 ```
+
+## 现代数据交换：Parquet、Polars 与 DuckDB
+
+最后交代一下 pandas 在今天数据生态里的位置，免得读者以为表格数据只有 CSV 和 pandas。
+
+文件格式方面，**Parquet** 已经是现代数据交换的默认选择：它是列式存储，自带数据类型和压缩，读写都比 CSV 快得多，也不会出现“读回来数字变字符串”的尴尬。pandas 直接支持：`df.to_parquet('data.parquet')`、`pd.read_parquet('data.parquet')`（底层用 pyarrow，需要另行安装）。和别人交换数据、或者自己存中间结果，优先用它；CSV 只留给需要人眼查看的小文件。
+
+工具方面也有了新选择。**Polars** 是用 Rust 写的新一代 DataFrame 库，速度快、内存省，API 强制你写表达式式的整列运算，从设计上就不给你逐行迭代的机会；**DuckDB** 则是一个可以直接对 Parquet/CSV 文件跑 SQL 的嵌入式分析数据库，特别适合“文件太大、只想查几列”的场景。它们和 pandas 不是谁取代谁的关系：pandas 生态最成熟、和绘图及机器学习库衔接最好，仍然是默认选择；数据量大到 pandas 吃力、或者想用 SQL 查文件时，再考虑 Polars 和 DuckDB。三者之间靠 Parquet 和 Arrow 格式互通数据，切换成本并不高。
+

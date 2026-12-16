@@ -9,8 +9,8 @@ PySpark consists of several key components:
 * **Spark SQL**: A library for executing SQL queries and reading data, supporting multiple data formats and storage systems.
 * **DataFrame API**: Provides a distributed data collection, making data processing and analysis more intuitive and efficient.
 * **MLlib**: A library for machine learning.
-* **GraphX**: A library for graph processing (accessed in PySpark through third-party libraries such as GraphFrames).
-* **Spark Streaming**: A library for real-time data stream processing.
+* **Structured Streaming**: The library for real-time data stream processing (the older Spark Streaming/DStream API has been superseded; do not start new work on it).
+* **GraphX**: A graph-processing library, but it has no Python API; from PySpark it is reachable only through third-party libraries such as GraphFrames, and everyday data work rarely needs it.
 
 Because querying datasets is the most common use case, this chapter focuses primarily on data queries and manipulations.
 
@@ -25,7 +25,11 @@ pip install pyspark
 
 ```
 
-Connecting PySpark to relational databases is typically done via JDBC (Java Database Connectivity). Because Apache Spark is built on the Java Virtual Machine (JVM), PySpark acts as a Python wrapper that communicates with the underlying Java libraries. To connect to a database (such as MySQL or PostgreSQL), you must download the database's JDBC driver and include it in Spark's classpath.
+But the pip package alone will not run — this is where most beginners get stuck. The Spark engine itself is a Scala program running on the JVM, and the pip package does not bundle a Java runtime; without Java on the machine, creating a SparkSession fails with errors like `JAVA_GATEWAY_EXITED`. Spark 4.x requires **Java 17 or 21**, and the `JAVA_HOME` environment variable must point at your JDK. For local practice, create the session with `master("local[*]")` to simulate a small cluster on your own cores. One more piece of advice: Spark is built for large-scale data. If your data fits comfortably in one machine's memory, the previous chapter's pandas is the right tool — do not use Spark just for its own sake.
+
+A few Spark 4.x changes are worth knowing: ANSI SQL mode is on by default (dividing by zero now raises an error instead of quietly returning NULL — the classic migration surprise), and Spark Connect is a first-class citizen, letting a client without Java execute against a remote Spark service (there is even a lightweight Java-free client, pyspark-client).
+
+Connecting PySpark to relational databases is typically done via JDBC (Java Database Connectivity). Spark itself is written in Scala and runs on the JVM; PySpark is a Python wrapper around it. So besides PySpark and Java, connecting to a specific database also requires that database's JDBC driver on Spark's classpath (for example, the MySQL driver for MySQL).
 
 ### Managing a SparkSession
 
@@ -52,7 +56,7 @@ spark.stop()
 
 ### Running PySpark on AWS
 
-AWS integrates PySpark across many of its serverless analytics tools. The two most common options are AWS Glue (for data integration and ETL pipelines) and AWS Athena (for interactive data analysis). Both services provide notebook environments based on [Jupyter Notebook](ide.md#web-based-programming-environments) where the `SparkSession` is pre-configured. In these notebooks, a global `spark` object is automatically initialized and ready to use.
+AWS integrates PySpark across many of its serverless analytics tools. The two most common options are AWS Glue (for data integration and ETL pipelines) and AWS Athena (for interactive data analysis). Both services provide notebook environments based on [Jupyter Notebook](ide.md#web-based-programming-environments) where the `SparkSession` is pre-configured. In these notebooks, a global `spark` object is automatically initialized and ready to use. Note that Athena actually has two engines: a Trino-based SQL query engine and a Spark engine. The `spark` object and Spark SQL exist only in Athena's Spark notebooks; ordinary Athena Query runs Trino-dialect SQL, and the two dialects are not interchangeable. The examples below were debugged in an Athena Spark notebook.
 
 ### Connecting to Databases and Tables
 
@@ -121,7 +125,7 @@ student_info.join(
 
 ```
 
-The primary advantage of Spark SQL is portability. The same SQL query can be run in Athena Notebooks, interactive SQL consoles, or other database clients. Under the hood, Spark parses and translates SQL statements into DataFrame execution plans. Using the DataFrame API directly, however, gives you finer programmatic control and can make complex dynamic queries easier to modularize in Python code.
+SQL is direct and quick to write if you know it; the DataFrame API is more flexible for building queries programmatically. But clear up a common misconception: Spark does not "translate SQL into API calls" before running it, and API-written programs are not inherently better optimized. SQL and the DataFrame API both feed the same Catalyst optimizer and produce equivalent execution plans, with no systematic performance difference. The choice is purely about readability and maintainability. Nor should you expect Spark SQL to run unchanged in Athena Query: Athena's SQL engine speaks the Trino dialect, which is not interchangeable with Spark SQL.
 
 ## Common DataFrame Operations
 
@@ -315,9 +319,9 @@ deduplicated_df = df.dropDuplicates(["employee_id"])
 
 ## User-Defined Functions
 
-When built-in SQL and DataFrame functions are not enough, you can write User-Defined Functions (UDFs) to apply custom Python code to your data.
+Get the order right first: PySpark's and SQL's built-in functions are extensive, and **UDFs (User-Defined Functions) should be a last resort, not a routine weapon**. A Python UDF serializes data row by row and bypasses the Catalyst optimizer, often costing an order of magnitude in performance; if built-in functions can express it, do not write a UDF. When custom logic is truly needed, prefer Arrow-based `pandas_udf`, which moves data in batches. The small example below demonstrates the mechanics so you recognize a UDF — not to encourage everyday use.
 
-For example, to split a full name string, reverse the order of first and last names, and format it as `LastName·FirstName`, you can write a standard Python function and wrap it as a UDF using the `@udf` decorator. (See the [decorator](decorator.md) chapter for details on decorators).
+For example, suppose you want to reverse a full name into `LastName·FirstName` form. Built-in functions such as `split` and `concat_ws` can already do this; purely for demonstration, we will use a UDF instead, wrapping a standard Python function with the `@udf` decorator. (See the [decorator](decorator.md) chapter for details on decorators).
 
 Below is the demonstration code for implementing this functionality:
 
@@ -332,7 +336,12 @@ df = spark.createDataFrame(data=data, schema=columns)
 
 @udf(returnType=StringType())               # Using the @udf decorator requires specifying the return data type
 def format_name(name):                      # First define the udf function name, then implement the specific functionality
-    first_name, last_name = name.split()
+    if not name:                            # Guard against null/empty, or the whole job crashes
+        return name
+    parts = name.split()
+    if len(parts) < 2:                      # A single word comes back unchanged
+        return name
+    first_name, last_name = parts[0], parts[-1]
     return f"{last_name}·{first_name}"
 
 # The program calls two functions on the name data: initcap capitalizes the first letter of each word, and the udf format_name adjusts the display format
@@ -360,7 +369,12 @@ You can also register UDFs to make them accessible inside SQL query strings:
 ```python
 # Register the plain Python function — do not double-wrap the already-decorated UDF
 def format_name_py(name):
-    first_name, last_name = name.split()
+    if not name:
+        return name
+    parts = name.split()
+    if len(parts) < 2:
+        return name
+    first_name, last_name = parts[0], parts[-1]
     return f"{last_name}·{first_name}"
 
 spark.udf.register("format_name", format_name_py, StringType())
@@ -426,21 +440,26 @@ If you query or reuse the same DataFrame multiple times, caching keeps it in mem
 # Cache to memory (default storage level)
 df.cache()
 
-# Serialized memory cache (reduces memory usage)
+# Spill to disk when memory runs out (note: this level is NOT serialized)
 from pyspark import StorageLevel
 df.persist(StorageLevel.MEMORY_AND_DISK)
+
+# The serialized variant is MEMORY_AND_DISK_SER: smaller, but deserialized on read
+# df.persist(StorageLevel.MEMORY_AND_DISK_SER)
 
 # Release cache
 df.unpersist()
 
 ```
 
+One more common misunderstanding: `cache()` and `persist()` are lazy. Calling them computes nothing; the data is materialized only when the first action (`show`, `count`, ...) runs. "I cached it and nothing got faster" usually means the data was never used a second time.
+
 ### Partitioning and Reshuffling
 
-Managing partitions is crucial for optimizing parallel processing speed and network overhead:
+Managing partitions is crucial for optimizing parallel processing speed and network overhead. But get the order right: since Spark 3.0, Adaptive Query Execution (AQE) automatically coalesces small shuffle partitions and is on by default. Confirm AQE is doing its job before reaching for a hand-copied magic number:
 
 ```python
-# Adjust shuffle partition count (default is 200)
+# Manually adjust shuffle partitions (default 200); with AQE auto-coalescing, this is a last resort
 spark.conf.set("spark.sql.shuffle.partitions", "100")
 
 # Repartition an existing DataFrame
@@ -452,9 +471,9 @@ df.write.partitionBy("country") \
 
 ```
 
-### Broadcast Variables
+### Broadcast Joins
 
-When joining a small lookup table with a massive dataset, broadcasting the small table to all worker nodes avoids expensive data shuffles (network transfers):
+First, separate two easily confused concepts. A **broadcast variable** (`spark.sparkContext.broadcast(...)`) ships a read-only Python object to every executor — good for lookup tables and configuration. A **broadcast join** ships the entire small table to every node so the large table does not have to shuffle to align keys. The example below is the latter. It avoids shuffle cost; it does not fix data skew, which calls for salting or AQE's skew handling instead.
 
 ```python
 small_df = spark.read.parquet("s3://my_bucket/small_dataset/")

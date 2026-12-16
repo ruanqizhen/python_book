@@ -159,7 +159,9 @@ If you run this program, the console will output something like the following:
 If a program is saved as a file on disk, the simplest way to print its own source code is to read the file itself using `__file__`:
 
 ```python
-print(open(__file__).read())
+with open(__file__, encoding='utf-8') as f:  # 用 with 确保文件读完就关
+    print(f.read())
+# 注意：__file__ 只在以文件方式运行时存在，在 REPL 里交互输入没有这个变量
 ```
 
 However, what if the program is running entirely in memory without file system access? A program that prints its own source code *without* reading its own file is called a **Quine**, named after the American philosopher Willard Van Orman Quine. The mathematical logic behind a Quine involves partitioning the program into two parts:
@@ -263,8 +265,8 @@ def get_block_numbers(position, grid):
 
 def get_possible_numbers(position, grid):
     """Return all possible numbers that can be filled in the current cell"""
-    if sudoku_puzzle[position[0]][position[1]] > 0:
-        return {sudoku_puzzle[position[0]][position[1]]}
+    if grid[position[0]][position[1]] > 0:
+        return {grid[position[0]][position[1]]}
 
     row_numbers = set(grid[position[0]])
     col_numbers = set(row[position[1]] for row in grid)
@@ -332,8 +334,8 @@ def get_block_numbers(position, grid):
 
 def get_possible_numbers(position, grid):
     """Return all possible numbers that can be filled in the current cell"""
-    if sudoku_puzzle[position[0]][position[1]] > 0:
-        return [sudoku_puzzle[position[0]][position[1]]]
+    if grid[position[0]][position[1]] > 0:
+        return [grid[position[0]][position[1]]]
 
     row_numbers = set(grid[position[0]])
     col_numbers = set(row[position[1]] for row in grid)
@@ -360,7 +362,7 @@ def solve_sudoku(position_index, grid):
         if solve_sudoku(position_index + 1, grid):
             return True
 
-    grid[position[0]][position[1]] = sudoku_puzzle[position[0]][position[1]]
+    grid[position[0]][position[1]] = sudoku_puzzle[position[0]][position[1]]  # 回溯：恢复成题目给定的初始值（这里读原题是对的）
     return False
 
 
@@ -379,17 +381,17 @@ We can use two methods to solve the 24 Game problem.
 A simple recursive search can find solutions by combining numbers one by one. It takes two numbers, applies the operators to get candidate values, then recursively combines those with the next number, and so on. However, this simple recursive structure misses parenthetical pairings where numbers are computed in pairs first (e.g., `(a + b) * (c + d)`). Here is the code for the simplified search:
 
 ```python
-from typing import List, Callable, Dict
+from collections.abc import Callable
 
 # Define the operators and their corresponding lambda functions
-Operators: Dict[str, Callable[[float, float], float]] = {
+Operators: dict[str, Callable[[float, float], float]] = {
     "+": lambda a, t: t - a,
     "-": lambda a, t: a - t,
     "*": lambda a, t: t / a if a != 0 else None,
     "/": lambda a, t: a / t if t != 0 else None,
 }
 
-def calculate(numbers: List[int], target: float, message: str = ''):
+def calculate(numbers: list[int], target: float, message: str = ''):
     if len(numbers) == 1:
         if numbers[0] == target:
             print(f"{message[:-1]}{numbers[0]}))")
@@ -413,7 +415,6 @@ To find all mathematically valid solutions—including those with paired parenth
 
 ```python
 from copy import deepcopy
-from typing import List
 from math import nan
 
 # Define basic operators
@@ -439,11 +440,11 @@ def print_result(a_value: float, a_string: str, b_value: float, b_string: str):
             print(f"{b_string} {operator} {a_string}")
 
 # Function to generate all 1-3 groups of numbers
-def all_1_3_groups(numbers: List[int]):
+def all_1_3_groups(numbers: list[int]):
     return {numbers[i]: numbers[:i] + numbers[i+1:] for i in range(len(numbers))}
 
 # Function to generate all 2-2 groups of numbers
-def all_2_2_groups(numbers: List[int]):
+def all_2_2_groups(numbers: list[int]):
     return [
         [(numbers[0], numbers[1]), (numbers[2], numbers[3])],
         [(numbers[0], numbers[2]), (numbers[1], numbers[3])],
@@ -460,7 +461,7 @@ def process_2_operands(a_value: float, a_string: str, b_value: float, b_string: 
     return results
 
 # Function to process three operands and return results
-def process_3_operands(numbers_3: List[int]):
+def process_3_operands(numbers_3: list[int]):
     results = []
     for num in set(numbers_3):
         numbers = deepcopy(numbers_3)
@@ -471,7 +472,7 @@ def process_3_operands(numbers_3: List[int]):
     return results
 
 # Function to process four operands and print results
-def process_4_operands(numbers: List[int]):
+def process_4_operands(numbers: list[int]):
     for num, others in all_1_3_groups(numbers).items():
         results_3_operands = process_3_operands(others)
         for result_3 in results_3_operands:
