@@ -60,8 +60,8 @@ from math_utils import calculate_discount
 
 # Test functions must also start with 'test_'
 def test_calculate_discount_normal():
-    # Test a normal scenario
-    assert calculate_discount(100, 0.2) == 80.0
+    # Test a normal scenario. Compare floats with pytest.approx, not ==
+    assert calculate_discount(100, 0.2) == pytest.approx(80.0)
 
 def test_calculate_discount_zero():
     # Test a free item scenario
@@ -72,6 +72,8 @@ def test_calculate_discount_invalid():
     with pytest.raises(ValueError):
         calculate_discount(-10, 0.2)
 ```
+
+Note that the floating-point result is not compared with `==`: binary floats rarely store decimal values exactly, so `0.1 + 0.2` gives `0.30000000000000004`, not `0.3`. In this example `100 * (1 - 0.2)` happens to equal `80.0` exactly, but a different price and discount could easily be off in the last digit. `pytest.approx(expected)` means "equal within a tolerance" (a relative tolerance of `1e-6` by default) and is the standard way to compare floating-point results; integers and strings still use `==`.
 
 ### Running the Tests
 
@@ -116,6 +118,45 @@ def test_add_item(empty_cart):
 
 When `pytest` runs `test_add_item`, it notices the requirement for `empty_cart`, automatically executes the fixture, and injects the generated `cart` into the function. After the test completes, it resumes executing the cleanup code after the `yield` statement.
 
+### Built-in Fixtures: `tmp_path` and `monkeypatch`
+
+Some fixtures you do not need to define yourself: `pytest` ships with a set of built-in ones, and a test only has to name one as a parameter to use it. The two you will reach for most often are `tmp_path` and `monkeypatch`.
+
+`tmp_path` gives each test its own unique temporary directory (a `pathlib.Path`), so tests that write files do not have to create files inside your repository and clean them up afterwards — `pytest` takes care of the cleanup:
+
+```python
+def test_write_report(tmp_path):
+    report = tmp_path / "report.txt"
+    report.write_text("passed", encoding="utf-8")
+    assert report.read_text(encoding="utf-8") == "passed"
+```
+
+`monkeypatch` temporarily changes environment variables, object attributes (`setattr`), or dictionary items (`setitem`), and automatically restores the original values when the test ends, so nothing leaks into other tests:
+
+```python
+import os
+
+def get_api_key():
+    return os.environ["API_KEY"]
+
+def test_get_api_key(monkeypatch):
+    monkeypatch.setenv("API_KEY", "test-key")  # Temporary; undone after the test
+    assert get_api_key() == "test-key"
+```
+
+This is especially handy for code that depends on environment variables, configuration, or external services: swap the real thing for a fake one temporarily, with no manual save-and-restore and no need to touch your actual system environment.
+
+### Sharing Fixtures: `conftest.py`
+
+If several test files all need `empty_cart`, move it into a `conftest.py` file: `pytest` discovers that file automatically, and every test in its directory and subdirectories can use the fixtures defined there by name, with no `import` required. Put it in the project root to share fixtures project-wide, or in a subdirectory to scope them to that subtree; shared hook configuration lives there too.
+
+```text
+tests/
+├── conftest.py        # empty_cart is defined here
+├── test_cart.py       # just name empty_cart as a parameter
+└── test_checkout.py   # same here
+```
+
 ## Data-Driven: Parameterized Testing
 
 If we want to test the same function with 10 different sets of data, there is no need to write 10 separate test functions. `pytest` offers a powerful parametrization decorator: `@pytest.mark.parametrize`.
@@ -132,10 +173,22 @@ from math_utils import calculate_discount
     (0, 0.2, 0.0)
 ])
 def test_calculate_discount_multi(price, discount, expected):
-    assert calculate_discount(price, discount) == expected
+    assert calculate_discount(price, discount) == pytest.approx(expected)
 ```
 
 When you run this test, `pytest` will treat it as 4 independent test cases. If one set fails, it won't interrupt the execution of the others. This approach significantly enhances the reusability and cleanliness of your test code.
+
+## Project Configuration and Coverage
+
+Do not rely on remembering command-line options every time; put them in `pyproject.toml` at the project root, and a plain `pytest` run will pick them up:
+
+```toml
+[tool.pytest.ini_options]
+testpaths = ["tests"]  # only look for tests under tests/
+addopts = "-q"         # pass -q (quiet output) on every run
+```
+
+To see which code your tests never execute, install the `pytest-cov` plugin and run `pytest --cov=math_utils --cov-report=term-missing` for a coverage report with the uncovered line numbers — though high coverage does not mean the tests are correct; it only tells you what never ran, not whether the assertions mean anything.
 
 ## Summary
 

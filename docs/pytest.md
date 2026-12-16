@@ -60,8 +60,8 @@ from math_utils import calculate_discount
 
 # 测试函数也必须以 test_ 开头
 def test_calculate_discount_normal():
-    # 测试常规情况
-    assert calculate_discount(100, 0.2) == 80.0
+    # 测试常规情况。浮点结果不要用 == 硬比，用 pytest.approx 做容差比较
+    assert calculate_discount(100, 0.2) == pytest.approx(80.0)
 
 def test_calculate_discount_zero():
     # 测试免费情况
@@ -72,6 +72,8 @@ def test_calculate_discount_invalid():
     with pytest.raises(ValueError):
         calculate_discount(-10, 0.2)
 ```
+
+注意浮点结果没有用 `==`：二进制浮点数大多存不精确，`0.1 + 0.2` 的结果是 `0.30000000000000004` 而不是 `0.3`。本例的 `100 * (1 - 0.2)` 恰好等于 `80.0`，但换一组价格和折扣就可能在最后一位上对不上。`pytest.approx(期望值)` 表示“在容差内相等”（默认相对容差 `1e-6`），是比较浮点结果的标准写法；整数和字符串仍然用 `==`。
 
 ### 运行测试
 
@@ -116,6 +118,45 @@ def test_add_item(empty_cart):
 
 当 `pytest` 运行 `test_add_item` 时，它会发现我们需要 `empty_cart`，于是自动去执行该 fixture，把生成的 `cart` 注入进来。测试完成后，还会继续执行 `yield` 后面的清理代码。
 
+### 内置 fixture：`tmp_path` 与 `monkeypatch`
+
+有些 fixture 不用自己定义，`pytest` 已经内置了一批，测试函数把名字写进参数就能用。最常用的两个是 `tmp_path` 和 `monkeypatch`。
+
+`tmp_path` 给每个测试一个独一无二的临时目录（类型是 `pathlib.Path`），写文件类的测试不用往仓库里造文件、测完再删，`pytest` 会负责清理：
+
+```python
+def test_write_report(tmp_path):
+    report = tmp_path / "report.txt"
+    report.write_text("通过", encoding="utf-8")
+    assert report.read_text(encoding="utf-8") == "通过"
+```
+
+`monkeypatch` 用来临时修改环境变量、对象属性（`setattr`）或字典项（`setitem`），测试一结束就自动恢复原状，不会污染其他测试：
+
+```python
+import os
+
+def get_api_key():
+    return os.environ["API_KEY"]
+
+def test_get_api_key(monkeypatch):
+    monkeypatch.setenv("API_KEY", "test-key")  # 临时设置，测完自动撤销
+    assert get_api_key() == "test-key"
+```
+
+测依赖环境变量、配置或外部服务的代码时尤其有用：把真实的东西临时换成假的，不用手动保存和恢复，也不用真的去改系统环境。
+
+### 共享 fixture：`conftest.py`
+
+上面的 `empty_cart` 如果有好几个测试文件都要用，就把它搬到 `conftest.py` 里：`pytest` 会自动发现这个文件，所在目录及子目录下的测试都能直接按名字取用其中的 fixture，无需 `import`。放在项目根目录就是全项目共享，放在某个子目录则只对该目录子树生效；共享的钩子（hook）配置也放这里。
+
+```text
+tests/
+├── conftest.py        # empty_cart 定义在这里
+├── test_cart.py       # 直接把 empty_cart 写进参数就能用
+└── test_checkout.py   # 同上
+```
+
 ## 数据驱动：参数化测试
 
 如果我们想用 10 组不同的数据来测试同一个函数，没必要傻乎乎地写 10 个测试函数。`pytest` 提供了强大的参数化装饰器 `@pytest.mark.parametrize`：
@@ -132,10 +173,22 @@ from math_utils import calculate_discount
     (0, 0.2, 0.0)
 ])
 def test_calculate_discount_multi(price, discount, expected):
-    assert calculate_discount(price, discount) == expected
+    assert calculate_discount(price, discount) == pytest.approx(expected)
 ```
 
 运行这个测试时，`pytest` 会把它当作 4 个独立的测试用例来执行。如果其中一组失败，不影响其他组的运行。这种方式大大提高了测试代码的复用率和整洁度。
+
+## 项目配置与覆盖率
+
+常用选项别靠每次敲命令行时记忆，写进项目根目录的 `pyproject.toml`，之后直接运行 `pytest` 就会按此执行：
+
+```toml
+[tool.pytest.ini_options]
+testpaths = ["tests"]  # 只在 tests/ 目录下找测试
+addopts = "-q"         # 每次运行都自动带上 -q（简洁输出）
+```
+
+想知道哪些代码还没被测试跑到，装上 `pytest-cov` 插件后运行 `pytest --cov=math_utils --cov-report=term-missing` 即可看到覆盖率和未覆盖的行号——不过覆盖率高不等于测得对，它只告诉你哪儿没跑过，不保证断言写得有意义。
 
 ## 结语
 

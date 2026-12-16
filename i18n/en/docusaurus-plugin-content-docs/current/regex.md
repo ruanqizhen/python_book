@@ -40,14 +40,27 @@ Below are some of the most commonly used syntax rules in regular expressions:
 
 For convenience, regular expressions provide shorthand sequences (escape sequences) for commonly used character sets:
 
-| Shorthand | Equivalent Character Set | Description |
+| Shorthand | Equivalent Character Set (ASCII approximation) | Description |
 | :--- | :--- | :--- |
 | `\d` | `[0-9]` | Matches any **digit** (d stands for decimal). |
 | `\D` | `[^0-9]` | Matches any **non-digit**. |
-| `\w` | `[a-zA-Z0-9_]` | Matches any **letter, digit, or underscore** (w stands for word). In Python 3, this also includes Unicode characters (such as Chinese characters) by default. |
+| `\w` | `[a-zA-Z0-9_]` | Matches any **letter, digit, or underscore** (w stands for word). |
 | `\W` | `[^a-zA-Z0-9_]` | Matches any character that is **not a letter, digit, or underscore**. |
 | `\s` | `[ \t\n\r\f\v]` | Matches any **whitespace character** (including spaces, tabs, newlines, etc.; s stands for space). |
 | `\S` | `[^ \t\n\r\f\v]` | Matches any **non-whitespace character**. |
+
+> [!NOTE]
+> **The table above is only an ASCII approximation — do not treat `\d` as `[0-9]`.** For strings, Python 3 uses Unicode mode by default: `\d` also matches full-width digits (such as `１２３`) and other Unicode decimal digits, `\w` includes Chinese and other Unicode letters, and `\s` includes Unicode whitespace such as the ideographic space. The uppercase `\D`, `\W`, and `\S` are likewise complements over the whole Unicode range.
+>
+> ```python
+> import re
+>
+> print(re.findall(r"\d+", "１２３ and 456"))            # Output: ['１２３', '456'] — full-width digits count
+> print(re.findall(r"\w+", "你好 world"))                 # Output: ['你好', 'world'] — Chinese characters are word characters
+> print(re.findall(r"\d+", "１２３ and 456", re.ASCII))  # Output: ['456'] — re.ASCII restricts matching to ASCII
+> ```
+>
+> When validating ZIP codes, protocol fields, IDs, or anything else that should accept ASCII only, either pass the `re.ASCII` flag (short form `re.A`) or write an explicit range such as `[0-9]`. Never assume `\d` means `0-9` only.
 
 ### 3. Position Anchors
 
@@ -84,6 +97,8 @@ Quantifiers specify the **number of times** the preceding character or character
 
 - **Grouping `(...)`**: Parentheses are used to combine multiple characters into a single unit, allowing quantifiers to apply to the whole group. Additionally, parentheses "capture" the matched substring for later extraction. For example, `(ab)+` can match `ab`, `abab`, `ababab`, etc.
 - **Alternation `|`**: Acts as a logical OR, matching one of several alternative patterns. For example, `cat|dog` matches either `cat` or `dog`. It is often used with parentheses, such as `I like (apples|bananas).`
+- **Named groups `(?P<name>...)`**: Give a group a name and retrieve it later with `group("name")`. Once you have several groups, counting parentheses is error-prone; a name explains itself (see "Group Capturing" below for a worked example).
+- **Lookahead assertions `(?=...)`**: A zero-width assertion that checks what follows without actually consuming any characters. For example, `r"\d+(?= dollars)"` extracts only the number before " dollars", and the word itself is not part of the match. The negative form `(?!...)` means what follows must **not** match the pattern.
 
 ---
 
@@ -103,13 +118,14 @@ By using `r"..."`, Python passes backslashes directly to the regex engine withou
 pattern = r"\d+"
 ```
 
-### 1. Finding the First Match: `re.search()` and `re.match()`
+### 1. Finding the First Match: `re.search()`, `re.match()`, and `re.fullmatch()`
 
-Both functions find matches in a string, but they differ in where they start matching:
-- **`re.match()`**: **Must match from the beginning of the string (index 0)**. If the start of the string does not match the pattern, it returns `None`.
+All three functions find matches in a string, but they anchor the match differently:
+- **`re.match()`**: **Must match from the beginning of the string (index 0)**. If the start of the string does not match the pattern, it returns `None` — but it only cares about the beginning, not about whatever trails after the match.
 - **`re.search()`**: Scans through the **entire string** to find the first match.
+- **`re.fullmatch()`**: Requires the **entire string**, from start to finish, to match the pattern; one extra character is enough to fail. This is the right tool for validating input.
 
-**New in Python 3.15**: `re.match()` has a more explicit alias, `re.prefixmatch()` (and `pattern.prefixmatch()` on compiled patterns), with identical behavior. New code should prefer `re.prefixmatch()` — the name says what it does. The old name keeps working and will not be removed, so existing code needs no changes. This is a nice example of the explicitness theme from the [Coding Style](coding_style) chapter.
+**New in Python 3.15**: `re.match()` has a more explicit alias, `re.prefixmatch()` (and `pattern.prefixmatch()` on compiled patterns), with identical behavior. New code should prefer `re.prefixmatch()` — the name says what it does. The old name keeps working and will not be removed, so existing code needs no changes. This is a nice example of the explicitness theme from the [Coding Style](coding_style) chapter. Note that `prefixmatch` and `fullmatch` are not the same thing: the former only anchors at the start and tolerates extra trailing characters, while the latter requires the whole string to conform.
 
 Both return a **Match object** when a match is found, and `None` when there is no match.
 
@@ -131,7 +147,14 @@ if search_result:
     print(f"Matched content: {search_result.group()}")  # Output: 100
     # Get the start and end indices of the match in the original string
     print(f"Match position: {search_result.span()}")       # Output: (10, 13)
+
+# fullmatch requires the entire string to conform — the right choice for validation
+print(re.fullmatch(r"\d{6}", "123456"))    # Returns a Match object
+print(re.fullmatch(r"\d{6}", "1234567"))   # Output: None — one extra digit is enough to fail
+print(re.match(r"\d{6}", "1234567").group())  # Output: 123456 — a matching prefix is enough, a trap if you meant to validate
 ```
+
+Do not use `^...$` as a substitute for `fullmatch`, either: `$` can also match just **before** a trailing newline, so `"123456\n"` passes `r"^\d{6}$"` but fails `re.fullmatch(r"\d{6}", ...)`.
 
 ### 2. Finding All Matches: `re.findall()` and `re.finditer()`
 
@@ -244,6 +267,38 @@ if match:
     print(f"All groups: {match.groups()}")    # Output: ('user.name', 'example.com')
 ```
 
+> [!WARNING]
+> **The email pattern above is a teaching simplification — do not use it for real validation.** It happily accepts consecutive dots and a leading dot, so `a..b@example..com` and `.a@example.com` both pass, and the domain does not even need to contain a dot. Real email addresses follow far more intricate rules, and a hand-written "perfect" email regex is almost guaranteed to be wrong. For real validation, use the dedicated `email-validator` library (`from email_validator import validate_email`); and to confirm an address actually belongs to the user, the only reliable method is sending a confirmation link to it.
+
+#### Named Groups `(?P<name>...)`
+
+Once you have more than two or three groups — or come back to the pattern weeks later — retrieving values by number with `group(1)`, `group(2)`, and so on is an easy place to miscount. Named groups explain themselves, and `groupdict()` hands you all of them as a dictionary at once:
+
+```python
+import re
+
+m = re.search(r"(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})", "Published on 2026-12-13")
+print(m.group("year"))   # Output: 2026
+print(m.groupdict())     # Output: {'year': '2026', 'month': '12', 'day': '13'}
+```
+
+#### Lookahead Assertions `(?=...)`
+
+A lookahead stands at the current position and peeks ahead: the match succeeds only if what follows fits the pattern, but no characters are consumed. Beyond extracting the amount before the word "dollars", lookaheads are a common way to validate that several conditions hold at once:
+
+```python
+import re
+
+print(re.findall(r"\d+(?= dollars)", "100 dollars, 200 euros"))  # Output: ['100']
+
+# Password validation: at least 8 characters, containing both letters and digits
+password_pattern = r"(?=.*\d)(?=.*[A-Za-z]).{8,}"
+print(bool(re.fullmatch(password_pattern, "abcd1234")))  # Output: True
+print(bool(re.fullmatch(password_pattern, "abcdefgh")))  # Output: False — no digit
+```
+
+Both `(?=...)` assertions peek ahead from the start — one checks that a digit appears somewhere ahead, the other that a letter does — without moving the match position; only then does `.{8,}` actually match the whole string. The negative form `(?!...)` means the pattern must **not** appear ahead.
+
 > [!NOTE]
 > **Non-capturing Groups `(?:...)`**
 >
@@ -261,6 +316,7 @@ Python's `re` module allows passing optional flag arguments to adjust matching b
 | `re.IGNORECASE` | `re.I` | Perform **case-insensitive** matching. |
 | `re.MULTILINE` | `re.M` | **Multiline mode**. Causes `^` to match the start of the string and the start of each line, and `$` to match the end of the string and the end of each line. |
 | `re.DOTALL` | `re.S` | **Dot-all mode**. Causes the `.` metacharacter to match any character, including the newline character `\n`. |
+| `re.ASCII` | `re.A` | **ASCII-only mode**. Causes `\d`, `\w`, `\s`, and friends to match ASCII characters only, excluding full-width digits, Chinese characters, and other Unicode characters. |
 
 ```python
 import re
@@ -280,11 +336,19 @@ print(re.search(r"<div>.*</div>", html, re.S).group())
 
 ---
 
+## Beware Catastrophic Backtracking (ReDoS)
+
+When a match fails, the regex engine "backtracks" — it steps back and retries with a different way of splitting up the input. That is normally harmless, but with **nested quantifiers** it can explode: matching `(a+)+$` against a run of `a`s followed by `!` (`aaaaaaaaaaaaaaaa!`), an input that *almost* matches, forces the engine to try every possible way of partitioning those `a`s before it finally gives up. The running time grows exponentially with the length of the input. This is **catastrophic backtracking**.
+
+If the pattern runs on user-controlled input, an attacker only needs one long crafted string to pin the CPU — an attack known as **ReDoS** (Regular Expression Denial of Service). Python's `re` module has no timeout parameter, so the defense has to be built into the pattern itself: avoid nested or overlapping quantifiers such as `(a+)+` and `(a|aa)+` (`(a+)+` can simply be written as `a+`), cap the length of the input, and test your patterns against long near-miss strings.
+
+---
+
 ## Practice Exercises
 
 Writing and testing regular expressions yourself is the best way to master them. Try completing the following exercises:
 
-1. **Basic Validation**: Write a regular expression to validate whether an input string is a valid US ZIP code (a 5-digit number, or 5 digits followed by a hyphen and 4 digits).
+1. **Basic Validation**: Write a regular expression to validate whether an input string is a valid US ZIP code (a 5-digit number, or 5 digits followed by a hyphen and 4 digits). Hint: use `fullmatch`, and decide whether full-width digits should count.
 2. **Extract Information**: Given HTML text, write a program to extract all link URLs (i.e., the values of `href` attributes).
    For example, extract `https://google.com` from `<a href="https://google.com">Google</a>`.
 3. **Text Masking**: Write a program using `re.sub()` to locate US Social Security Numbers (SSNs in the format `XXX-XX-XXXX`) and replace the middle two digits with `**` (e.g., `XXX-**-XXXX`).

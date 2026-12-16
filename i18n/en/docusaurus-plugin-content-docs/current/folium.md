@@ -75,6 +75,16 @@ Common tile options include:
 * `"CartoDB positron"`: Light minimalist style, ideal as a base map for data visualization.
 * `"CartoDB dark_matter"`: Dark style, suitable for displaying nighttime data or glow effects.
 
+Mind the tile usage policy: the default OpenStreetMap tiles are served free of charge by the OSM Foundation and are meant for light personal and teaching use — the attribution on the map must be kept, not removed. Heavy traffic, bulk downloading, or a production product should use your own tile server or a commercial basemap and follow the OSM Tile Usage Policy; CartoDB and other tile providers have their own attribution and terms requirements as well.
+
+## Coordinate Systems: Don't Overlay Chinese Coordinates on OSM Directly
+
+Folium and OpenStreetMap use WGS-84, the coordinate system GPS uses. Map services in China do not: Gaode (Amap) and Tencent Maps use GCJ-02 (nicknamed "Mars coordinates" — real coordinates deliberately shifted as required by regulation), and Baidu Maps applies a further shift on top of that, called BD-09.
+
+So latitude/longitude values taken from a Gaode or Baidu API, or from location services in a Chinese app, will land tens to hundreds of meters away from where they should if you drop them straight into a `folium.Marker` on an OSM basemap. Convert GCJ-02 / BD-09 coordinates to WGS-84 before adding markers (and convert the other way before sending WGS-84 coordinates to a Gaode/Baidu API). Mature conversion algorithms and libraries exist — use one rather than hand-rolling an approximation, and sanity-check the result against a known landmark. Outside China, GCJ-02 essentially coincides with WGS-84, so this mainly bites with data from inside China.
+
+Note that GCJ-02 is not a standard CRS, so GeoPandas' `to_crs()` cannot convert it — datum conversion and projection conversion are different things (see the GeoPandas note below).
+
 ## Drawing Shapes (Circles and Polylines)
 
 You can also draw vector shapes like circles and polylines on a map to highlight regions or represent routes:
@@ -152,9 +162,12 @@ For example, to map US state-level unemployment statistics, we pair a GeoJSON bo
 ```python
 import pandas as pd
 
-# Load data (example URLs)
-state_geo = 'https://raw.githubusercontent.com/python-visualization/folium/master/examples/data/us-states.json'
-state_unemployment = 'https://raw.githubusercontent.com/python-visualization/folium/master/examples/data/US_Unemployment_Oct2012.csv'
+# Load data. The example data moved from the folium repository to the
+# folium-example-data repository; these URLs are pinned to a specific
+# commit so upstream changes cannot break them. For a real project,
+# download the files and keep them with your code
+state_geo = 'https://raw.githubusercontent.com/python-visualization/folium-example-data/0fa65431ca62aefa61539f0b47706e16e9b31006/us_states.json'
+state_unemployment = 'https://raw.githubusercontent.com/python-visualization/folium-example-data/0fa65431ca62aefa61539f0b47706e16e9b31006/us_unemployment_oct_2012.csv'
 state_data = pd.read_csv(state_unemployment)
 
 m = folium.Map(location=[48, -102], zoom_start=3)
@@ -175,6 +188,8 @@ folium.LayerControl().add_to(m)
 m
 
 ```
+
+If your boundaries already live in GeoPandas (a Shapefile or GeoJSON read with `geopandas.read_file()`), a `GeoDataFrame` can be passed directly to `folium.GeoJson` or to `Choropleth`'s `geo_data` parameter without exporting a file first; for a quick preview, a GeoDataFrame's built-in `explore()` method renders an interactive map using Folium under the hood. Before handing data to Folium, convert it back to longitude/latitude with `to_crs('EPSG:4326')`, since Folium only understands geographic coordinates.
 
 ## Heatmaps
 

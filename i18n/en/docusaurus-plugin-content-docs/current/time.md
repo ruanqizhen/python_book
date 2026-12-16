@@ -1,3 +1,5 @@
+# Time
+
 In programming, handling time seems simple at first glance but is notoriously error-prone. From querying the current time to managing complex cross-timezone scheduling, Python provides robust tools to navigate temporal logic.
 
 ## Common Modules
@@ -8,7 +10,9 @@ Python offers several built-in and third-party libraries for handling time, each
 * **datetime**: The most commonly used module, providing objects such as `date`, `time`, `datetime`, and `timedelta`, with a more object-oriented interface that is easy to use.
 * **calendar**: Specializes in calendar-related operations, such as printing monthly calendars and determining leap years.
 * **zoneinfo** (Python 3.9+) / **pytz**: Used for handling complex timezone issues. `zoneinfo` is the modern solution added to the standard library in Python 3.9, while `pytz` is the established third-party library.
-* **dateutil**: This is a powerful third-party library (requires `pip install python-dateutil`) that can parse all kinds of bizarre time strings and supports relative time calculations (e.g., "this day next month").
+* **dateutil**: This is a powerful third-party library (requires `pip install python-dateutil`; see the installation conventions in [All-Powerful](all_powerful#install)) that can parse all kinds of bizarre time strings and supports relative time calculations (e.g., "this day next month").
+
+## Getting the Current Time
 
 Querying the current time is a fundamental operation. In a previous section, we used the `time` module to [measure function execution time](decorator#timing-function-execution). However, if you need to work with specific calendar fields like year, month, or day, the `datetime` module is far more convenient.
 
@@ -41,6 +45,10 @@ print(f"Today is: {now.year} year, {now.month} month, {now.day} day")
 
 ```
 
+Note: `datetime.now()` with no arguments returns a "naive" time — it knows what the wall clock says, but not which timezone it is in. This chapter uses it a lot for simplicity, but in production code, get into the habit of passing a timezone: `datetime.now(ZoneInfo("Asia/Shanghai"))`, or `datetime.now(UTC)` (`UTC` is a ready-made UTC timezone object provided by the `datetime` module since Python 3.11). See [Setting Time Zones](#setting-time-zones) below for the reasoning.
+
+While we are at it, beware a trap common in older tutorials: `datetime.utcnow()` looks like "get the current UTC time", but it actually returns a naive time whose value merely happens to be computed in UTC; comparing or doing arithmetic with timezone-aware times then goes wrong. It was deprecated in Python 3.12 (calling it emits a `DeprecationWarning`), so stop copying it from old code — the correct spelling is `datetime.now(UTC)`.
+
 ## Time Formatting and Parsing
 
 We frequently need to convert between human-readable strings and computer-operable time objects. This is primarily done using two functions: `strftime` (String Format Time, for formatting objects to strings) and `strptime` (String Parse Time, for parsing strings into objects).
@@ -70,6 +78,25 @@ print(f"Parsed time: {dt_obj}")
 
 ```
 
+### Parsing ISO-Format Strings (fromisoformat)
+
+In real projects, the time strings returned by servers and APIs are mostly in ISO 8601 format, such as `'2024-12-08T12:00:00+08:00'`. There is no need to hand-build a `strptime` format for these: `fromisoformat` parses them directly and picks up the timezone information automatically:
+
+```python
+from datetime import datetime, date
+
+dt_obj = datetime.fromisoformat('2024-12-08T12:00:00+08:00')
+print(dt_obj)          # 2024-12-08 12:00:00+08:00 (timezone-aware)
+print(dt_obj.tzinfo)   # UTC+08:00
+
+# For a date-only string with no time of day, use date.fromisoformat
+d = date.fromisoformat('2024-12-08')
+print(d)               # 2024-12-08
+
+```
+
+Since Python 3.11, `fromisoformat` also parses UTC times ending in `Z` directly (e.g. `'2024-12-08T12:00:00Z'`). Rule of thumb: **if the string is ISO format, use `fromisoformat`; only reach for `strptime` and its manual format matching when the format is truly odd.**
+
 **Common Formatting Symbols Reference:**
 
 * `%Y`: 4-digit year (2024)
@@ -83,21 +110,36 @@ print(f"Parsed time: {dt_obj}")
 
 ### Measuring Code Execution Time
 
-Measuring how long a block of code takes to run is a basic profiling task. We typically use `time.time()` because it has minimal overhead, reading directly from the system clock.
+Measuring how long a block of code takes to run is a basic profiling task. Note: **do not use `time.time()` for timing.** `time.time()` reads the system wall clock, which NTP synchronization or a manual change of the system time can jump forwards — or even backwards — making your measured duration suddenly balloon or go negative. The right tool is `time.perf_counter()`: it reads a monotonic, high-resolution timer that only ever moves forward, built specifically for measuring intervals (its absolute value is meaningless; only differences matter).
 
 ```python
 import time
 
-start_time = time.time()
+start_time = time.perf_counter()
 
 # Simulate a time-consuming operation
-time.sleep(1) 
+time.sleep(1)
 
-end_time = time.time()
+end_time = time.perf_counter()
 
 print(f"Code execution time: {end_time - start_time:.4f} seconds")
 
 ```
+
+If the code under test is tiny (say, comparing two ways of writing something), a single run is too short and too noisy. That is what the standard library's `timeit` module is for: it runs the code many times and reports the total, while avoiding common measurement pitfalls.
+
+```python
+import timeit
+
+# Run sum(range(100)) 10000 times and return the total seconds
+total = timeit.timeit("sum(range(100))", number=10000)
+print(f"Average per run: {total / 10000 * 1e6:.2f} microseconds")
+
+```
+
+It also works from the command line: `python -m timeit "sum(range(100))"`. Rule of thumb: **use `perf_counter` to time a stretch of workflow, `timeit` to benchmark small snippets, and reserve `time.time()` for getting the current timestamp.**
+
+### Adding and Subtracting Time (timedelta)
 
 To calculate future or past dates (e.g., "tomorrow at this time" or "three days ago"), we use the `timedelta` class from the `datetime` module, which represents a duration.
 
@@ -162,7 +204,11 @@ print(f"Timestamp: {timestamp}")
 
 ```
 
+## Setting Time Zones
+
 Managing time zones is often the most complex aspect of working with time. In Python, `datetime` objects are "naive" by default, meaning they do not contain any timezone information.
+
+### Using zoneinfo (Recommended, Python 3.9+)
 
 Introduced in Python 3.9, the standard library's `zoneinfo` module is the recommended modern solution for handling time zones.
 
@@ -183,6 +229,10 @@ ny_time = utc_time.astimezone(ZoneInfo("America/New_York"))
 print(f"New York time: {ny_time}")
 
 ```
+
+UTC is the most commonly used timezone of all, and since Python 3.11 the `datetime` module provides a ready-made `UTC` object for it, which reads more concisely: after `from datetime import datetime, UTC`, `datetime.now(UTC)` is equivalent to `datetime.now(ZoneInfo("UTC"))` above. This is exactly the production habit mentioned earlier — always pass a timezone to `now()`.
+
+### Using pytz (Legacy / Compatibility)
 
 For older Python versions or legacy codebases, the third-party `pytz` library remains widely used.
 
@@ -205,6 +255,8 @@ print("Local Time:", local_time)
 ```
 
 ## Calendar
+
+### Printing a Monthly Calendar
 
 The `calendar` module provides plain-text calendar utilities, making it ideal for command-line tools. The `calendar.month(year, month)` function returns a formatted multi-line string representing the calendar for a given month.
 
@@ -234,6 +286,8 @@ Mo Tu We Th Fr Sa Su
 
 ```
 
+### Checking for Leap Years
+
 Instead of writing custom logic to check divisibility by 4, 100, and 400, you can directly use built-in module functions:
 
 ```python
@@ -244,7 +298,8 @@ is_leap = calendar.isleap(year)
 print(f"Is {year} a leap year? {is_leap}")
 
 # Count how many leap years are in a range
+# Note the interval is half-open, [2000, 2024): 2000 is included, 2024 itself is not
 leap_days = calendar.leapdays(2000, 2024)
-print(f"Leap years between 2000 and 2024: {leap_days}")
+print(f"Leap years from 2000 (inclusive) to 2024 (exclusive): {leap_days}")  # Prints 6
 
 ```

@@ -75,6 +75,16 @@ mymap
 * `"CartoDB positron"`：浅色极简风格，非常适合作为数据可视化的底图。
 * `"CartoDB dark_matter"`：深色风格，适合展示夜间数据或发光效果。
 
+注意底图瓦片的使用政策：默认的 OpenStreetMap 瓦片由 OSM 基金会的服务器免费提供，只适合轻量的个人和教学使用，地图上的署名（attribution）必须保留、不能去掉；大流量、批量下载或正式产品应改用自建瓦片服务或商业底图，并遵守 OSM 的瓦片使用政策（Tile Usage Policy），CartoDB 等其他底图同样有各自的署名和条款要求。
+
+## 坐标系：国内坐标不要直接叠到 OSM 上
+
+Folium 和 OpenStreetMap 使用的是 GPS 通用的 WGS-84 坐标系。但国内地图服务用的不是它：高德、腾讯地图用 GCJ-02（俗称“火星坐标”，是按规定对真实坐标做过偏移加密的坐标系），百度地图在此基础上再偏一层，用 BD-09。
+
+所以，从高德或百度接口、App 定位里拿到的国内经纬度，直接 `folium.Marker` 叠到 OSM 底图上，会偏出几十到几百米，看起来像标错了位置。正确做法是先把 GCJ-02 / BD-09 坐标转换成 WGS-84 再添加标记（反过来，把 WGS-84 坐标发给高德/百度接口时也要先转过去）。转换有现成的成熟算法和库可用，不要自己随手写近似公式，转换后最好拿一个已知地标核对一下。中国境外 GCJ-02 与 WGS-84 基本一致，这个问题主要出现在国内数据上。
+
+另外提醒：GCJ-02 不是标准 CRS，GeoPandas 的 `to_crs()` 转不了它，坐标系转换和投影转换是两回事（见下文 GeoPandas 一节）。
+
 ## 绘制形状（圆形和折线）
 
 除了点标记，Folium 还支持在地图上绘制几何形状，用于表示区域或路径。
@@ -152,9 +162,11 @@ m
 ```python
 import pandas as pd
 
-# 加载数据（示例 URL）
-state_geo = 'https://raw.githubusercontent.com/python-visualization/folium/master/examples/data/us-states.json'
-state_unemployment = 'https://raw.githubusercontent.com/python-visualization/folium/master/examples/data/US_Unemployment_Oct2012.csv'
+# 加载数据。示例数据已从 folium 仓库迁到 folium-example-data 仓库；
+# 这里把 URL 固定到具体 commit，避免上游改动后链接失效，
+# 正式项目最好把数据文件下载到本地随项目保存
+state_geo = 'https://raw.githubusercontent.com/python-visualization/folium-example-data/0fa65431ca62aefa61539f0b47706e16e9b31006/us_states.json'
+state_unemployment = 'https://raw.githubusercontent.com/python-visualization/folium-example-data/0fa65431ca62aefa61539f0b47706e16e9b31006/us_unemployment_oct_2012.csv'
 state_data = pd.read_csv(state_unemployment)
 
 m = folium.Map(location=[48, -102], zoom_start=3)
@@ -175,6 +187,8 @@ folium.LayerControl().add_to(m)
 m
 
 ```
+
+如果边界数据已经在 GeoPandas 里（用 `geopandas.read_file()` 读入的 Shapefile、GeoJSON 等），`GeoDataFrame` 可以直接传给 `folium.GeoJson` 或 `Choropleth` 的 `geo_data` 参数，不必先导出文件；快速预览还可以用 GeoDataFrame 自带的 `explore()` 方法，它底层就是 Folium。传给 Folium 前记得用 `to_crs('EPSG:4326')` 把投影转回经纬度，因为 Folium 只认经纬度坐标。
 
 ## 热力图（Heatmap）
 

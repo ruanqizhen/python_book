@@ -23,40 +23,19 @@ import matplotlib.pyplot as plt
 
 ```
 
+本章以面向对象（OO）接口为主线：先用 `fig, ax = plt.subplots()` 创建画布（Figure）和坐标轴（Axes），再用 `ax.plot()`、`ax.set_title()`、`ax.set_xlabel()` 等方法在明确的对象上绘图。网上常见的 `plt.title()`、`plt.xlabel()` 是状态机式的简写，它作用于“当前坐标轴”，快速试画时方便，但图一多、或把绘图代码封装成函数时，就容易画错地方。下文关键示例都按 OO 写法给出，个别简写保留作对照，两种写法效果相同；Seaborn 的绘图函数也可以通过 `ax=` 参数指定画到哪个坐标轴上。
+
+换整体风格可用 `plt.style.use('seaborn-v0_8')`。注意这个名字的坑：旧教程里写的 `'seaborn'`、`'seaborn-whitegrid'` 等样式名在新版 Matplotlib 中已改名为带 `seaborn-v0_8` 前缀的版本（如 `'seaborn-v0_8-whitegrid'`），照抄旧名会直接报错。
+
 ## 数据集
 
-在图形化显示数据之前，我们需要准备一些数据。在人工智能领域，几个经典的小数据集广泛用于教学示例，包括鸢尾花数据集、波士顿房价数据集和泰坦尼克号乘客数据集。我们也使用这些数据集演示如何使用 Matplotlib 库。
+在图形化显示数据之前，我们需要准备一些数据。在人工智能领域，几个经典的小数据集广泛用于教学示例，包括鸢尾花数据集、加州房价数据集和泰坦尼克号乘客数据集。我们也使用这些数据集演示如何使用 Matplotlib 库。
 
-首先，我们需要在网上下载这些数据集及其说明。这些数据通常以 CSV 格式存在，每一行代表一个数据项，例如一朵鸢尾花、一座房子或一位乘客。每个数据集包含不同的列，代表各种特征，例如花瓣长度、房子面积、乘客年龄等。
+老教程里常见的波士顿房价数据集不要再用了：它有一个按街区黑人居民比例构造的特征，存在明显的伦理问题，Scikit-learn 已在 1.2 版移除了 `load_boston`。房价类示例现在一般改用加州房价数据集 `fetch_california_housing`（或 Ames 房价数据集）。注意 `fetch_` 开头的数据集第一次使用时需要联网下载并缓存，和下面随库打包、离线可用的 `load_iris` 不一样。
 
-以下是几个常用的数据下载地址。如果无法访问，请重新搜索可用的网页：
+这些数据集通常以 CSV 格式存在，每一行代表一个数据项，例如一朵鸢尾花、一座房子或一位乘客。每个数据集包含不同的列，代表各种特征，例如花瓣长度、房子面积、乘客年龄等。
 
-* [UCI 机器学习数据集](https://archive.ics.uci.edu/)
-* [Kaggle 机器学习数据集](https://www.kaggle.com/datasets)
-
-有了下载地址，我们就可以使用 [Pandas](./pandas) 库将数据加载到程序中。下面是装载数据集的示例代码：
-
-```python
-import pandas as pd
-
-# 鸢尾花数据集 URL
-url = "https://archive.ics.uci.edu/ml/machine-learning-databases/iris/iris.data"
-
-# 鸢尾花列名
-columns = ['sepal_length', 'sepal_width', 'petal_length', 'petal_width', 'species']
-
-# 加载鸢尾花数据集
-iris = pd.read_csv(url, header=None, names=columns)
-print(iris.head())
-
-# 泰坦尼克乘客信息数据集
-titanic_url = "https://raw.githubusercontent.com/datasciencedojo/datasets/master/titanic.csv"
-titanic = pd.read_csv(titanic_url)
-print(titanic.head())
-
-```
-
-Python 的一些机器学习的库，已经打包了这些小数据集，如果安装这些库，会更简化数据集的使用。比如使用 Scikit-learn 库加载鸢尾花数据集：
+默认做法是直接用 Scikit-learn 打包好的本地数据，不依赖网络，课堂或离线环境也不会瘫痪：
 
 ```sh
 pip install scikit-learn
@@ -82,6 +61,46 @@ print(df.head())
 
 **下文所有示例程序，都使用这里得到的鸢尾花 df。**
 
+备选做法是从网上直读 CSV：用 [Pandas](./pandas) 的 `read_csv` 直接打开 URL。常用数据源有 [UCI 机器学习数据集](https://archive.ics.uci.edu/) 和 [Kaggle 机器学习数据集](https://www.kaggle.com/datasets)。这种写法依赖网络和对方链接长期有效，正式使用前最好先把文件下载到本地、随项目一起保存，不要每次运行都现拉：
+
+```python
+import pandas as pd
+
+# 鸢尾花数据集 URL
+url = "https://archive.ics.uci.edu/ml/machine-learning-databases/iris/iris.data"
+
+# 鸢尾花列名
+columns = ['sepal_length', 'sepal_width', 'petal_length', 'petal_width', 'species']
+
+# 加载鸢尾花数据集
+iris = pd.read_csv(url, header=None, names=columns)
+print(iris.head())
+
+# 泰坦尼克乘客信息数据集
+titanic_url = "https://raw.githubusercontent.com/datasciencedojo/datasets/master/titanic.csv"
+titanic = pd.read_csv(titanic_url)
+print(titanic.head())
+
+```
+
+## 中文显示
+
+Matplotlib 默认字体 DejaVu Sans 不包含汉字，标题和标签里的中文会显示成一排方框（俗称“豆腐块”）。解决办法是在绘图前把中文字体加到 `font.sans-serif` 列表前面，并关掉负号的 Unicode 减号（否则负号也可能显示成方框）：
+
+```python
+import matplotlib.pyplot as plt
+
+# 按顺序尝试：Windows 常见 SimHei / Microsoft YaHei，
+# Linux 常见 Noto Sans CJK SC，macOS 常见 PingFang SC
+plt.rcParams['font.sans-serif'] = ['SimHei', 'Microsoft YaHei',
+                                   'Noto Sans CJK SC', 'PingFang SC',
+                                   'DejaVu Sans']
+plt.rcParams['axes.unicode_minus'] = False  # 负号用普通连字符显示
+
+```
+
+列表里写多个字体名，Matplotlib 会用第一个本机已安装的，所以同一份代码换台机器也能跑。如果几个都没有，就需要先安装一个中文字体（如 Noto Sans CJK），装好后重启 Python/Jupyter 内核再画图。
+
 ## 常用图表
 
 ### 散点图（Scatter plot）
@@ -98,17 +117,17 @@ colors = ['red', 'green', 'blue']
 species = df['species_name'].unique()
 
 # 绘制散点图
-plt.figure(figsize=(8, 6))
+fig, ax = plt.subplots(figsize=(8, 6))
 for i, specie in enumerate(species):
     subset = df[df['species_name'] == specie]
-    plt.scatter(subset['petal length (cm)'], subset['petal width (cm)'], 
-                label=specie, color=colors[i])
+    ax.scatter(subset['petal length (cm)'], subset['petal width (cm)'],
+               label=specie, color=colors[i])
 
 # 添加标题和标签
-plt.title("Iris Dataset - Petal Length vs Width")
-plt.xlabel("Petal Length (cm)")
-plt.ylabel("Petal Width (cm)")
-plt.legend()
+ax.set_title("Iris Dataset - Petal Length vs Width")
+ax.set_xlabel("Petal Length (cm)")
+ax.set_ylabel("Petal Width (cm)")
+ax.legend()
 plt.show()
 
 ```
@@ -119,10 +138,11 @@ plt.show()
 import matplotlib.pyplot as plt
 import seaborn as sns
 
-# 使用 seaborn 绘制散点图
-plt.figure(figsize=(8, 6))
-sns.scatterplot(data=df, x='petal length (cm)', y='petal width (cm)', hue='species_name', palette='deep')
-plt.title("Iris Dataset - Petal Length vs Width")
+# 使用 seaborn 绘制散点图，ax= 指定画到哪个坐标轴
+fig, ax = plt.subplots(figsize=(8, 6))
+sns.scatterplot(data=df, x='petal length (cm)', y='petal width (cm)',
+                hue='species_name', palette='deep', ax=ax)
+ax.set_title("Iris Dataset - Petal Length vs Width")
 plt.show()
 
 ```
@@ -157,12 +177,15 @@ plt.show()
 # 计算每种花的平均花瓣长度
 avg_data = df.groupby('species_name')['petal length (cm)'].mean().reset_index()
 
-plt.figure(figsize=(8, 6))
-# 使用 Seaborn 绘制柱状图
-sns.barplot(data=avg_data, x='species_name', y='petal length (cm)', palette='viridis')
+fig, ax = plt.subplots(figsize=(8, 6))
+# 使用 Seaborn 绘制柱状图。注意：只给 palette 不给 hue 的写法
+# 从 seaborn 0.13 起已弃用（FutureWarning），0.14 起移除；
+# 现在要把 hue 设成和 x 相同的列，再用 legend=False 关掉多余图例
+sns.barplot(data=avg_data, x='species_name', y='petal length (cm)',
+            hue='species_name', palette='viridis', legend=False, ax=ax)
 
-plt.title("Average Petal Length per Species")
-plt.ylabel("Average Length (cm)")
+ax.set_title("Average Petal Length per Species")
+ax.set_ylabel("Average Length (cm)")
 plt.show()
 
 ```
@@ -201,10 +224,12 @@ plt.show()
 箱线图是统计学中非常重要的图表，它能直观地显示数据的分散情况、中位数、四分位数以及异常值（Outliers）。
 
 ```python
-plt.figure(figsize=(8, 6))
-sns.boxplot(data=df, x='species_name', y='sepal width (cm)', palette="Set2")
+fig, ax = plt.subplots(figsize=(8, 6))
+# 同柱状图：palette 必须配合 hue 使用
+sns.boxplot(data=df, x='species_name', y='sepal width (cm)',
+            hue='species_name', palette="Set2", legend=False, ax=ax)
 
-plt.title("Boxplot of Sepal Width by Species")
+ax.set_title("Boxplot of Sepal Width by Species")
 plt.show()
 
 ```
@@ -236,8 +261,8 @@ for species in mean_values.index:
 
 ax.set_xticks(angles[:-1])
 ax.set_xticklabels(features)
-plt.title("Average Features by Species (Radar Chart)")
-plt.legend(loc='upper right', bbox_to_anchor=(1.3, 1.0))
+ax.set_title("Average Features by Species (Radar Chart)")
+ax.legend(loc='upper right', bbox_to_anchor=(1.3, 1.0))
 plt.show()
 
 ```
@@ -288,9 +313,29 @@ sns.violinplot(data=df, x='species_name', y='sepal length (cm)', ax=axes[1, 1])
 axes[1, 1].set_title('Sepal Length Violin Plot')
 
 # 自动调整布局，防止标签重叠
-plt.tight_layout()
+fig.tight_layout()
 plt.show()
 
 ```
 
 通过 `axes[row, col]` 我们可以精确控制每一个子图的内容，这对于生成综合的数据分析报告非常有用。
+
+## 保存图片
+
+图画好后用 `fig.savefig` 存成文件，而不是截图：
+
+```python
+fig, ax = plt.subplots(figsize=(8, 6))
+sns.scatterplot(data=df, x='petal length (cm)', y='petal width (cm)',
+                hue='species_name', ax=ax)
+ax.set_title("Iris Dataset - Petal Length vs Width")
+
+# dpi 控制分辨率；bbox_inches='tight' 自动裁掉多余白边、避免标签被切掉
+fig.savefig('iris_scatter.png', dpi=300, bbox_inches='tight')
+plt.show()
+
+```
+
+把文件名换成 `.pdf` 或 `.svg` 就得到矢量图，放大不糊，适合论文和印刷。注意要在 `plt.show()` 之前保存：有些后端在窗口关闭后会清空画布，之后再存可能得到空白图。
+
+最后提一句：如果需要鼠标悬停显示数值、缩放、拖动等交互功能，可以看 Plotly（尤其是它的 `plotly.express` 接口），用法和 Seaborn 类似，生成的图可以直接嵌入网页；静态出版图则仍以 Matplotlib 为主。

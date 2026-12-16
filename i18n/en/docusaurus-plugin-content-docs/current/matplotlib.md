@@ -22,40 +22,19 @@ import matplotlib.pyplot as plt
 
 ```
 
+This chapter uses the object-oriented (OO) interface as its main thread: create a figure and axes with `fig, ax = plt.subplots()`, then draw on those explicit objects with `ax.plot()`, `ax.set_title()`, `ax.set_xlabel()`, and so on. The `plt.title()` / `plt.xlabel()` style common in older tutorials is state-machine shorthand that acts on the "current" axes — handy for a quick look, but error-prone once you have several figures or wrap plotting code in a function. Key examples below use the OO style (a few shorthands remain for comparison; both produce the same result), and Seaborn functions accept an `ax=` argument to choose which axes to draw on.
+
+To change the overall look, use `plt.style.use('seaborn-v0_8')`. Watch out for the name: the `'seaborn'`, `'seaborn-whitegrid'`, etc. style names from older tutorials were renamed with a `seaborn-v0_8` prefix (e.g. `'seaborn-v0_8-whitegrid'`) in current Matplotlib, and copying the old name raises an error.
+
 ## Dataset
 
-Before creating plots, we need some data to work with. In the fields of data science and machine learning, several classic toy datasets are widely used for demonstration, including the Iris flower dataset, the Boston Housing dataset, and the Titanic passenger dataset. We will use the Iris dataset to demonstrate Matplotlib and Seaborn.
+Before creating plots, we need some data to work with. In the fields of data science and machine learning, several classic toy datasets are widely used for demonstration, including the Iris flower dataset, the California Housing dataset, and the Titanic passenger dataset. We will use the Iris dataset to demonstrate Matplotlib and Seaborn.
+
+Avoid the Boston Housing dataset from older tutorials: one of its features was constructed from the racial composition of neighborhoods, an ethical problem serious enough that Scikit-learn removed `load_boston` in version 1.2. Housing examples now typically use the California Housing dataset, `fetch_california_housing` (or the Ames housing data). Note that `fetch_*` datasets download and cache data on first use, unlike `load_iris` below, which is bundled with the library and works offline.
 
 These datasets are typically stored in CSV format, where each row represents an individual sample (e.g., an iris flower or a passenger) and each column represents a feature (e.g., petal length, age, or survival status).
 
-Here are some common sources for these datasets:
-
-* [UCI Machine Learning Repository](https://archive.ics.uci.edu/)
-* [Kaggle Datasets](https://www.kaggle.com/datasets)
-
-We can use Pandas to read these CSV files directly from their URLs. Below is the code to load them:
-
-```python
-import pandas as pd
-
-# Iris dataset URL
-url = "https://archive.ics.uci.edu/ml/machine-learning-databases/iris/iris.data"
-
-# Iris column names
-columns = ['sepal_length', 'sepal_width', 'petal_length', 'petal_width', 'species']
-
-# Load iris dataset
-iris = pd.read_csv(url, header=None, names=columns)
-print(iris.head())
-
-# Titanic passenger dataset
-titanic_url = "https://raw.githubusercontent.com/datasciencedojo/datasets/master/titanic.csv"
-titanic = pd.read_csv(titanic_url)
-print(titanic.head())
-
-```
-
-Many Python libraries, such as Scikit-learn, bundle these toy datasets. If you have Scikit-learn installed, you can load the dataset directly without downloading files manually:
+The default approach is to use the copy bundled with Scikit-learn — no network dependency, so a classroom or offline environment will not grind to a halt:
 
 ```sh
 pip install scikit-learn
@@ -81,6 +60,32 @@ print(df.head())
 
 **All subsequent examples in this chapter assume you are using the Iris DataFrame (`df`) created above.**
 
+As an alternative, Pandas can read a CSV straight from a URL. Common sources include the [UCI Machine Learning Repository](https://archive.ics.uci.edu/) and [Kaggle Datasets](https://www.kaggle.com/datasets). This depends on the network and on the link staying alive, so for anything serious, download the file once and keep it with your project instead of fetching it on every run:
+
+```python
+import pandas as pd
+
+# Iris dataset URL
+url = "https://archive.ics.uci.edu/ml/machine-learning-databases/iris/iris.data"
+
+# Iris column names
+columns = ['sepal_length', 'sepal_width', 'petal_length', 'petal_width', 'species']
+
+# Load iris dataset
+iris = pd.read_csv(url, header=None, names=columns)
+print(iris.head())
+
+# Titanic passenger dataset
+titanic_url = "https://raw.githubusercontent.com/datasciencedojo/datasets/master/titanic.csv"
+titanic = pd.read_csv(titanic_url)
+print(titanic.head())
+
+```
+
+## Displaying Chinese Text
+
+If your labels contain Chinese (or other CJK) text, Matplotlib's default font has no glyphs for it and you will get hollow boxes instead — set `plt.rcParams['font.sans-serif']` to a CJK font such as `'Noto Sans CJK SC'` (or `'SimHei'` / `'Microsoft YaHei'` on Windows) and `plt.rcParams['axes.unicode_minus'] = False` before plotting; see the Chinese edition of this chapter for details.
+
 ## Common Charts
 
 ### Scatter plot
@@ -97,17 +102,17 @@ colors = ['red', 'green', 'blue']
 species = df['species_name'].unique()
 
 # Draw scatter plot
-plt.figure(figsize=(8, 6))
+fig, ax = plt.subplots(figsize=(8, 6))
 for i, specie in enumerate(species):
     subset = df[df['species_name'] == specie]
-    plt.scatter(subset['petal length (cm)'], subset['petal width (cm)'], 
-                label=specie, color=colors[i])
+    ax.scatter(subset['petal length (cm)'], subset['petal width (cm)'],
+               label=specie, color=colors[i])
 
 # Add title and labels
-plt.title("Iris Dataset - Petal Length vs Width")
-plt.xlabel("Petal Length (cm)")
-plt.ylabel("Petal Width (cm)")
-plt.legend()
+ax.set_title("Iris Dataset - Petal Length vs Width")
+ax.set_xlabel("Petal Length (cm)")
+ax.set_ylabel("Petal Width (cm)")
+ax.legend()
 plt.show()
 
 ```
@@ -118,10 +123,11 @@ Plotting with Seaborn (which is typically more concise and aesthetically polishe
 import matplotlib.pyplot as plt
 import seaborn as sns
 
-# Draw scatter plot using seaborn
-plt.figure(figsize=(8, 6))
-sns.scatterplot(data=df, x='petal length (cm)', y='petal width (cm)', hue='species_name', palette='deep')
-plt.title("Iris Dataset - Petal Length vs Width")
+# Draw scatter plot using seaborn; ax= chooses the axes to draw on
+fig, ax = plt.subplots(figsize=(8, 6))
+sns.scatterplot(data=df, x='petal length (cm)', y='petal width (cm)',
+                hue='species_name', palette='deep', ax=ax)
+ax.set_title("Iris Dataset - Petal Length vs Width")
 plt.show()
 
 ```
@@ -156,12 +162,15 @@ Bar charts compare numerical values across categorical groups. For example, we c
 # Calculate average petal length per species
 avg_data = df.groupby('species_name')['petal length (cm)'].mean().reset_index()
 
-plt.figure(figsize=(8, 6))
-# Draw bar plot using Seaborn
-sns.barplot(data=avg_data, x='species_name', y='petal length (cm)', palette='viridis')
+fig, ax = plt.subplots(figsize=(8, 6))
+# Draw bar plot using Seaborn. Note: passing palette without hue
+# was deprecated in seaborn 0.13 (FutureWarning) and removed in 0.14;
+# set hue to the same column as x and turn the redundant legend off
+sns.barplot(data=avg_data, x='species_name', y='petal length (cm)',
+            hue='species_name', palette='viridis', legend=False, ax=ax)
 
-plt.title("Average Petal Length per Species")
-plt.ylabel("Average Length (cm)")
+ax.set_title("Average Petal Length per Species")
+ax.set_ylabel("Average Length (cm)")
 plt.show()
 
 ```
@@ -200,10 +209,12 @@ plt.show()
 Box plots are essential statistical charts that visually summarize the distribution of data, highlighting the median, quartiles, and outliers:
 
 ```python
-plt.figure(figsize=(8, 6))
-sns.boxplot(data=df, x='species_name', y='sepal width (cm)', palette="Set2")
+fig, ax = plt.subplots(figsize=(8, 6))
+# As with the bar plot, palette must be paired with hue
+sns.boxplot(data=df, x='species_name', y='sepal width (cm)',
+            hue='species_name', palette="Set2", legend=False, ax=ax)
 
-plt.title("Boxplot of Sepal Width by Species")
+ax.set_title("Boxplot of Sepal Width by Species")
 plt.show()
 
 ```
@@ -235,8 +246,8 @@ for species in mean_values.index:
 
 ax.set_xticks(angles[:-1])
 ax.set_xticklabels(features)
-plt.title("Average Features by Species (Radar Chart)")
-plt.legend(loc='upper right', bbox_to_anchor=(1.3, 1.0))
+ax.set_title("Average Features by Species (Radar Chart)")
+ax.legend(loc='upper right', bbox_to_anchor=(1.3, 1.0))
 plt.show()
 
 ```
@@ -287,9 +298,30 @@ sns.violinplot(data=df, x='species_name', y='sepal length (cm)', ax=axes[1, 1])
 axes[1, 1].set_title('Sepal Length Violin Plot')
 
 # Automatically adjust layout to prevent label overlap
-plt.tight_layout()
+fig.tight_layout()
 plt.show()
 
 ```
 
 By indexing the `axes` array (e.g., `axes[row, col]`), you can direct specific plots to custom locations on the grid, making it highly effective for building comprehensive visualization dashboards.
+
+## Saving Figures
+
+Save a finished figure to a file with `fig.savefig` instead of taking a screenshot:
+
+```python
+fig, ax = plt.subplots(figsize=(8, 6))
+sns.scatterplot(data=df, x='petal length (cm)', y='petal width (cm)',
+                hue='species_name', ax=ax)
+ax.set_title("Iris Dataset - Petal Length vs Width")
+
+# dpi controls resolution; bbox_inches='tight' trims excess whitespace
+# so labels are not clipped
+fig.savefig('iris_scatter.png', dpi=300, bbox_inches='tight')
+plt.show()
+
+```
+
+Use a `.pdf` or `.svg` filename to get a vector graphic that stays sharp at any size, as preferred for papers and print. Save before `plt.show()`: some backends clear the canvas when the window closes, and saving afterwards can produce a blank image.
+
+Finally, if you need hover tooltips, zooming, and panning, look at Plotly (especially its `plotly.express` interface), which feels similar to Seaborn and produces figures you can embed directly in a web page; for static publication figures, Matplotlib remains the standard.
